@@ -327,16 +327,19 @@ create, update, or delete advances that user's report-cache generation after the
 
 ## Reports API
 
-Reports are scoped to the authenticated user and include readings, date bounds, and summary metrics (`totalReadings`, `averageValue`, `minimumValue`, and `maximumValue`). The `year` period is the current month plus the prior eleven calendar months; `week` is today plus the previous six calendar days. Date bounds use UTC calendar dates and include both endpoints.
+Reports are scoped to the authenticated user and include readings, date bounds, and summary metrics (`totalReadings`, `averageValue`, `minimumValue`, and `maximumValue`). Without explicit dates, `day` returns today, `week` returns today plus the previous six calendar days, `month` returns the current month to date, and `year` returns the current month plus the prior eleven calendar months. Date bounds use UTC calendar dates and include both endpoints.
 
 ```http
 GET /api/v1/reports?period=day
 GET /api/v1/reports?period=week
+GET /api/v1/reports?period=month
 GET /api/v1/reports?period=year
+GET /api/v1/reports?period=custom&startDate=2026-11-01&endDate=2026-11-15
+GET /api/v1/reports?period=week&startDate=2026-11-30&endDate=2026-12-03
 Authorization: Bearer <accessToken>
 ```
 
-The selected period is required and must be `day`, `week`, or `year`. The response is available at `data.report`.
+The period is required and must be `day`, `week`, `month`, `year`, or `custom`. Custom reports require both inclusive `startDate` and `endDate` values in valid `YYYY-MM-DD` format. Any period can use an explicit date range to request a selected date, week, or month. Future dates and reversed ranges are rejected. The response is available at `data.report`.
 Calculated report DTOs are cached in Redis for five minutes. Keys include the authenticated user,
 period, UTC date window, and that user's cache generation. A reading mutation advances the
 generation so older report entries are no longer used; PostgreSQL remains the source of truth.

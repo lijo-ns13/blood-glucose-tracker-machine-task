@@ -48,7 +48,11 @@ function isReadingReport(value: unknown): value is ReadingReportDto {
 
   const { summary } = value;
   return (
-    (value.period === 'day' || value.period === 'week' || value.period === 'year') &&
+    (value.period === 'day' ||
+      value.period === 'week' ||
+      value.period === 'month' ||
+      value.period === 'year' ||
+      value.period === 'custom') &&
     typeof value.startDate === 'string' &&
     typeof value.endDate === 'string' &&
     typeof summary.totalReadings === 'number' &&

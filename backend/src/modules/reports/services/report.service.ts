@@ -3,17 +3,20 @@ import type { ReportPeriod } from '../dto/report.validation';
 import { toReadingDto } from '../mappers/report.mapper';
 import type { ReportRepository, ReportWindow } from '../repositories/report.repository';
 import type { ReportCachePort } from './report-cache.service';
+import { ValidationError } from '../../../common/errors/AppError';
 
 function toUtcDate(date: Date): Date {
   return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
 }
 
-export function getReportWindow(period: ReportPeriod, now: Date): ReportWindow {
+export function getReportWindow(period: Exclude<ReportPeriod, 'custom'>, now: Date): ReportWindow {
   const endDate = toUtcDate(now);
   let startDate = new Date(endDate);
 
   if (period === 'week') {
     startDate.setUTCDate(startDate.getUTCDate() - 6);
+  } else if (period === 'month') {
+    startDate = new Date(Date.UTC(endDate.getUTCFullYear(), endDate.getUTCMonth(), 1));
   } else if (period === 'year') {
     startDate = new Date(Date.UTC(endDate.getUTCFullYear(), endDate.getUTCMonth() - 11, 1));
   }
@@ -28,8 +31,18 @@ export class ReportService {
     private readonly clock: () => Date = () => new Date(),
   ) {}
 
-  async getUserReport(userId: string, period: ReportPeriod): Promise<ReadingReportDto> {
-    const window = getReportWindow(period, this.clock());
+  async getUserReport(
+    userId: string,
+    period: ReportPeriod,
+    selectedWindow?: ReportWindow,
+  ): Promise<ReadingReportDto> {
+    let window = selectedWindow;
+    if (!window) {
+      if (period === 'custom') {
+        throw new ValidationError('Custom reports require startDate and endDate.');
+      }
+      window = getReportWindow(period, this.clock());
+    }
     const generation = await this.cache.getGeneration(userId);
 
     if (generation !== null) {

@@ -29,8 +29,37 @@ describe('report query validation', () => {
   it('accepts supported periods and rejects unknown values', () => {
     expect(reportQuerySchema.safeParse({ query: { period: 'day' } }).success).toBe(true);
     expect(reportQuerySchema.safeParse({ query: { period: 'week' } }).success).toBe(true);
+    expect(reportQuerySchema.safeParse({ query: { period: 'month' } }).success).toBe(true);
     expect(reportQuerySchema.safeParse({ query: { period: 'year' } }).success).toBe(true);
-    expect(reportQuerySchema.safeParse({ query: { period: 'month' } }).success).toBe(false);
+    expect(
+      reportQuerySchema.safeParse({
+        query: {
+          period: 'custom',
+          startDate: '2026-11-01',
+          endDate: '2026-11-30',
+        },
+      }).success,
+    ).toBe(true);
+    expect(
+      reportQuerySchema.safeParse({
+        query: { period: 'custom', startDate: '2026-11-01' },
+      }).success,
+    ).toBe(false);
+    expect(
+      reportQuerySchema.safeParse({
+        query: { period: 'day', startDate: '2026-12-03' },
+      }).success,
+    ).toBe(false);
+    expect(
+      reportQuerySchema.safeParse({
+        query: { period: 'custom', startDate: '2026-02-30', endDate: '2026-03-01' },
+      }).success,
+    ).toBe(false);
+    expect(
+      reportQuerySchema.safeParse({
+        query: { period: 'custom', startDate: '2026-11-30', endDate: '2026-11-01' },
+      }).success,
+    ).toBe(false);
     expect(reportQuerySchema.safeParse({ query: {} }).success).toBe(false);
   });
 });
@@ -38,13 +67,17 @@ describe('report query validation', () => {
 describe('report date windows', () => {
   const now = new Date('2026-12-03T19:45:00.000Z');
 
-  it('uses today, the trailing seven calendar days, and the trailing twelve calendar months', () => {
+  it('uses today, calendar week/month windows, and the trailing twelve calendar months', () => {
     expect(getReportWindow('day', now)).toEqual({
       startDate: new Date('2026-12-03T00:00:00.000Z'),
       endDate: new Date('2026-12-03T00:00:00.000Z'),
     });
     expect(getReportWindow('week', now)).toEqual({
       startDate: new Date('2026-11-27T00:00:00.000Z'),
+      endDate: new Date('2026-12-03T00:00:00.000Z'),
+    });
+    expect(getReportWindow('month', now)).toEqual({
+      startDate: new Date('2026-12-01T00:00:00.000Z'),
       endDate: new Date('2026-12-03T00:00:00.000Z'),
     });
     expect(getReportWindow('year', now)).toEqual({
@@ -99,6 +132,33 @@ describe('report service', () => {
       },
       readings: [{ id: reading.id, slot: 'MORNING', value: 110 }],
     });
+  });
+
+  it('passes an inclusive custom date range to the repository', async () => {
+    const window = {
+      startDate: new Date('2026-11-01T00:00:00.000Z'),
+      endDate: new Date('2026-11-15T00:00:00.000Z'),
+    };
+    const getUserReadingsForWindow = jest
+      .fn<ReportRepository['getUserReadingsForWindow']>()
+      .mockResolvedValue({
+        readings: [],
+        totalReadings: 0,
+        averageValue: null,
+        minimumValue: null,
+        maximumValue: null,
+      });
+    const service = new ReportService(
+      { getUserReadingsForWindow } satisfies ReportRepository,
+      makeReportCache(),
+    );
+
+    await expect(service.getUserReport(userId, 'custom', window)).resolves.toMatchObject({
+      period: 'custom',
+      startDate: '2026-11-01',
+      endDate: '2026-11-15',
+    });
+    expect(getUserReadingsForWindow).toHaveBeenCalledWith(userId, window);
   });
 
   it('uses a cached report without querying the repository', async () => {

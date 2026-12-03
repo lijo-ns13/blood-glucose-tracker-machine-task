@@ -1,6 +1,6 @@
 import type { Request, Response } from 'express';
 import { UnauthorizedError } from '../../../common/errors/AppError';
-import type { ReportPeriod } from '../dto/report.validation';
+import type { ReportQuery } from '../dto/report.validation';
 import type { ReportService } from '../services/report.service';
 
 export class ReportController {
@@ -11,8 +11,16 @@ export class ReportController {
       throw new UnauthorizedError('Authentication token is required');
     }
 
-    const query = request.validatedQuery as { period: ReportPeriod };
-    const report = await this.service.getUserReport(request.authenticatedUserId, query.period);
+    const query = request.validatedQuery as ReportQuery;
+    const window =
+      query.startDate && query.endDate
+        ? { startDate: query.startDate, endDate: query.endDate }
+        : undefined;
+    const report = await this.service.getUserReport(
+      request.authenticatedUserId,
+      query.period,
+      window,
+    );
 
     response.status(200).json({
       success: true,
