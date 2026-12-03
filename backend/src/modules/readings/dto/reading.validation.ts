@@ -152,7 +152,6 @@ export const readingListQuerySchema = z
         message: 'Future month ranges are not allowed.',
       });
     }
-  })
-  .transform(({ query }) => query);
+  });
 
-export type ReadingListQuery = z.infer<typeof readingListQuerySchema>;
+export type ReadingListQuery = z.infer<typeof readingListQuerySchema>['query'];

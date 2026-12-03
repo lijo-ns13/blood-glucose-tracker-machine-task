@@ -1,11 +1,14 @@
 import { describe, expect, it, jest } from '@jest/globals';
+import express from 'express';
 import request from 'supertest';
 import { createApp } from '../../src/app';
+import { validateRequest } from '../../src/common/middleware/validateRequest';
 import { signAccessToken } from '../../src/modules/auth/utils/jwt';
 import {
   buildReadingOrderBy,
   buildReadingWhere,
 } from '../../src/modules/readings/repositories/reading.repository';
+import type { ReadingListQuery } from '../../src/modules/readings/dto/reading.validation';
 import type {
   ReadingListOptions,
   ReadingRepository,
@@ -27,7 +30,7 @@ function validDateRange() {
   if (!result.success) {
     throw new Error('Test query should be valid');
   }
-  return result.data;
+  return result.data.query;
 }
 
 describe('GET readings query validation', () => {
@@ -36,7 +39,7 @@ describe('GET readings query validation', () => {
 
     expect(result.success).toBe(true);
     if (result.success) {
-      expect(result.data).toMatchObject({
+      expect(result.data.query).toMatchObject({
         page: 1,
         limit: 10,
         sortBy: 'date',
@@ -77,6 +80,24 @@ describe('GET readings query validation', () => {
   });
 
   describe('readings route authentication and ownership input', () => {
+    it('passes validated query parameters to the route handler', async () => {
+      const app = express();
+      app.get(
+        '/',
+        validateRequest(readingListQuerySchema),
+        (request, response) => response.status(200).json(request.validatedQuery),
+      );
+
+      const response = await request(app).get('/').expect(200);
+
+      expect(response.body).toMatchObject({
+        page: 1,
+        limit: 10,
+        sortBy: 'date',
+        sortOrder: 'desc',
+      });
+    });
+
     it('requires a valid bearer token', async () => {
       await request(createApp()).get('/api/v1/readings').expect(401);
     });
@@ -163,7 +184,7 @@ describe('reading query construction', () => {
   });
 
   it('filters a specific date and slot together', () => {
-    const parsed = readingListQuerySchema.parse({
+    const { query: parsed } = readingListQuerySchema.parse({
       query: { date: '2020-12-03', slot: 'MORNING' },
     });
 
@@ -175,7 +196,7 @@ describe('reading query construction', () => {
   });
 
   it('constructs exact UTC calendar-month boundaries', () => {
-    const parsed = readingListQuerySchema.parse({
+    const { query: parsed } = readingListQuerySchema.parse({
       query: { month: '2', year: '2020' },
     });
 
@@ -200,7 +221,7 @@ describe('reading service pagination', () => {
       listByUser: jest.fn(
         async (
           _id: string,
-          _query: ReturnType<typeof readingListQuerySchema.parse>,
+          _query: ReadingListQuery,
           _options: ReadingListOptions,
         ) => ({
           readings: [],
@@ -220,7 +241,7 @@ describe('reading service pagination', () => {
   it('passes the authenticated user and sort settings to the repository', async () => {
     const repository = makeRepository(45);
     const service = new ReadingService(repository);
-    const query = readingListQuerySchema.parse({
+    const { query } = readingListQuerySchema.parse({
       query: { page: '2', limit: '10', sortOrder: 'asc' },
     });
 
@@ -243,7 +264,9 @@ describe('reading service pagination', () => {
 
   it('reports the final page boundary and handles empty results', async () => {
     const finalPageRepository = makeRepository(21);
-    const finalPageQuery = readingListQuerySchema.parse({ query: { page: '3', limit: '10' } });
+    const { query: finalPageQuery } = readingListQuerySchema.parse({
+      query: { page: '3', limit: '10' },
+    });
     const finalPage = await new ReadingService(finalPageRepository).listUserReadings(
       userId,
       finalPageQuery,
@@ -252,7 +275,9 @@ describe('reading service pagination', () => {
     expect(finalPage.pagination.hasPreviousPage).toBe(true);
     expect(finalPage.pagination.totalPages).toBe(3);
 
-    const emptyQuery = readingListQuerySchema.parse({ query: { page: '1', limit: '10' } });
+    const { query: emptyQuery } = readingListQuerySchema.parse({
+      query: { page: '1', limit: '10' },
+    });
     const empty = await new ReadingService(makeRepository(0)).listUserReadings(userId, emptyQuery);
     expect(empty.readings).toEqual([]);
     expect(empty.pagination).toMatchObject({
