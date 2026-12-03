@@ -4,9 +4,13 @@ import type { ReadingPaginationDto } from '../dto/reading.dto';
 import type { ReadingListQuery } from '../dto/reading.validation';
 import type { ReadingWriteInput } from '../dto/reading-write.validation';
 import type { ReadingRepository } from '../repositories/reading.repository';
+import type { ReportCacheInvalidator } from '../../reports/services/report-cache.service';
 
 export class ReadingService {
-  constructor(private readonly repository: ReadingRepository) {}
+  constructor(
+    private readonly repository: ReadingRepository,
+    private readonly reportCache: ReportCacheInvalidator,
+  ) {}
 
   async createTodayReading(userId: string, input: ReadingWriteInput): Promise<GlucoseReading> {
     this.assertToday(input.date);
@@ -24,7 +28,9 @@ export class ReadingService {
       throw new ConflictError('A reading for this slot already exists today.', 'DUPLICATE_SLOT');
     }
 
-    return this.repository.create({ ...input, userId });
+    const reading = await this.repository.create({ ...input, userId });
+    await this.reportCache.invalidateUserReports(userId);
+    return reading;
   }
 
   async updateTodayReading(
@@ -54,7 +60,25 @@ export class ReadingService {
     if (!updated) {
       throw new NotFoundError('Reading not found');
     }
+    await this.reportCache.invalidateUserReports(userId);
     return updated;
+  }
+
+  async deleteTodayReading(userId: string, readingId: string): Promise<GlucoseReading> {
+    const existing = await this.repository.findByIdForUser(readingId, userId);
+    if (!existing) {
+      throw new NotFoundError('Reading not found');
+    }
+
+    this.assertToday(existing.date);
+
+    const deleted = await this.repository.deleteByIdForUser(readingId, userId);
+    if (!deleted) {
+      throw new NotFoundError('Reading not found');
+    }
+
+    await this.reportCache.invalidateUserReports(userId);
+    return existing;
   }
 
   async listUserReadings(

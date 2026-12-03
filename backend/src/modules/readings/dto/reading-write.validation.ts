@@ -30,4 +30,10 @@ export const updateReadingSchema = z.object({
   }),
 });
 
+export const deleteReadingSchema = z.object({
+  params: z.object({
+    id: z.string().uuid('Reading ID must be a valid UUID.'),
+  }),
+});
+
 export type ReadingWriteInput = z.infer<typeof readingBody>;

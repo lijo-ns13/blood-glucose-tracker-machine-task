@@ -32,6 +32,7 @@ export interface ReadingRepository {
     userId: string,
     data: ReadingWriteInput,
   ): Promise<GlucoseReading | null>;
+  deleteByIdForUser(id: string, userId: string): Promise<boolean>;
 }
 
 export function buildReadingOrderBy(
@@ -143,5 +144,12 @@ export class PrismaReadingRepository implements ReadingRepository {
       }
       throw error;
     }
+  }
+
+  async deleteByIdForUser(id: string, userId: string): Promise<boolean> {
+    const result = await prisma.glucoseReading.deleteMany({
+      where: { id, userId },
+    });
+    return result.count > 0;
   }
 }

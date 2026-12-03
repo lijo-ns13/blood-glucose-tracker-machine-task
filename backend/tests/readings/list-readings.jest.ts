@@ -13,6 +13,7 @@ import type {
   ReadingListOptions,
   ReadingRepository,
 } from '../../src/modules/readings/repositories/reading.repository';
+import type { ReportCacheInvalidator } from '../../src/modules/reports/services/report-cache.service';
 import { ReadingService } from '../../src/modules/readings/services/reading.service';
 import { readingListQuerySchema } from '../../src/modules/readings/dto/reading.validation';
 
@@ -82,10 +83,8 @@ describe('GET readings query validation', () => {
   describe('readings route authentication and ownership input', () => {
     it('passes validated query parameters to the route handler', async () => {
       const app = express();
-      app.get(
-        '/',
-        validateRequest(readingListQuerySchema),
-        (request, response) => response.status(200).json(request.validatedQuery),
+      app.get('/', validateRequest(readingListQuerySchema), (request, response) =>
+        response.status(200).json(request.validatedQuery),
       );
 
       const response = await request(app).get('/').expect(200);
@@ -216,14 +215,18 @@ describe('reading query construction', () => {
 });
 
 describe('reading service pagination', () => {
+  function makeReportCache() {
+    return {
+      invalidateUserReports: jest
+        .fn<ReportCacheInvalidator['invalidateUserReports']>()
+        .mockResolvedValue(),
+    };
+  }
+
   function makeRepository(totalRecords: number): jest.Mocked<ReadingRepository> {
     return {
       listByUser: jest.fn(
-        async (
-          _id: string,
-          _query: ReadingListQuery,
-          _options: ReadingListOptions,
-        ) => ({
+        async (_id: string, _query: ReadingListQuery, _options: ReadingListOptions) => ({
           readings: [],
           totalRecords,
         }),
@@ -235,12 +238,13 @@ describe('reading service pagination', () => {
         throw new Error('Not used in pagination tests');
       }),
       updateByIdForUser: jest.fn(async () => null),
+      deleteByIdForUser: jest.fn(async () => false),
     };
   }
 
   it('passes the authenticated user and sort settings to the repository', async () => {
     const repository = makeRepository(45);
-    const service = new ReadingService(repository);
+    const service = new ReadingService(repository, makeReportCache());
     const { query } = readingListQuerySchema.parse({
       query: { page: '2', limit: '10', sortOrder: 'asc' },
     });
@@ -267,10 +271,10 @@ describe('reading service pagination', () => {
     const { query: finalPageQuery } = readingListQuerySchema.parse({
       query: { page: '3', limit: '10' },
     });
-    const finalPage = await new ReadingService(finalPageRepository).listUserReadings(
-      userId,
-      finalPageQuery,
-    );
+    const finalPage = await new ReadingService(
+      finalPageRepository,
+      makeReportCache(),
+    ).listUserReadings(userId, finalPageQuery);
     expect(finalPage.pagination.hasNextPage).toBe(false);
     expect(finalPage.pagination.hasPreviousPage).toBe(true);
     expect(finalPage.pagination.totalPages).toBe(3);
@@ -278,7 +282,10 @@ describe('reading service pagination', () => {
     const { query: emptyQuery } = readingListQuerySchema.parse({
       query: { page: '1', limit: '10' },
     });
-    const empty = await new ReadingService(makeRepository(0)).listUserReadings(userId, emptyQuery);
+    const empty = await new ReadingService(makeRepository(0), makeReportCache()).listUserReadings(
+      userId,
+      emptyQuery,
+    );
     expect(empty.readings).toEqual([]);
     expect(empty.pagination).toMatchObject({
       totalRecords: 0,

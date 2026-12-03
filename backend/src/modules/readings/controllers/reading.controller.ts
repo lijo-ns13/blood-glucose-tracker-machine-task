@@ -65,4 +65,23 @@ export class ReadingController {
       data: { reading: toReadingDto(reading) },
     });
   }
+
+  async delete(request: Request, response: Response): Promise<void> {
+    if (!request.authenticatedUserId) {
+      throw new UnauthorizedError('Authentication token is required');
+    }
+
+    const readingId = request.params.id;
+    if (typeof readingId !== 'string') {
+      throw new ValidationError('Reading ID must be a valid UUID.');
+    }
+
+    const reading = await this.service.deleteTodayReading(request.authenticatedUserId, readingId);
+
+    response.status(200).json({
+      success: true,
+      message: 'Glucose reading deleted successfully',
+      data: { reading: toReadingDto(reading) },
+    });
+  }
 }
