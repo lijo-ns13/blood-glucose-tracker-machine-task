@@ -48,7 +48,7 @@ src/
   common/
   modules/
     auth/
-    readings/       # List, create, and update endpoints
+    readings/       # List, create, update, and delete endpoints
     reports/        # User-scoped day/week/year reports
 tests/
 ```
@@ -58,6 +58,8 @@ tests/
 - Node.js 20 or newer
 - npm
 - PostgreSQL 14 or newer
+- Redis 7+ (optional for running the API; reports use PostgreSQL if Redis is unavailable)
+- Docker, if running Redis in a container
 
 ## Installation
 
@@ -67,7 +69,27 @@ cp .env.example .env
 npm run prisma:generate
 ```
 
-Update `.env` with a local PostgreSQL connection and a JWT secret of at least 32 characters.
+Update `.env` with a local PostgreSQL connection, a JWT secret of at least 32 characters,
+and `REDIS_URL` if Redis is not available at `redis://localhost:6379`.
+
+### Start Redis locally
+
+This project does not use Docker Compose. Start a local Redis container with:
+
+```bash
+docker run --name sweety-redis -p 6379:6379 -d redis:7-alpine
+docker exec sweety-redis redis-cli ping
+```
+
+The connection check should return `PONG`. Configure the backend with:
+
+```text
+REDIS_URL=redis://localhost:6379
+```
+
+The API starts Redis connections in the background and closes them during graceful shutdown.
+Redis is an optimization: if it is unavailable, reports are calculated from PostgreSQL and
+reading changes still succeed.
 
 Set up the frontend in a second terminal:
 
@@ -125,6 +147,7 @@ npm run prisma:studio
 | `NODE_ENV`           | `development`, `test`, or `production`       |
 | `PORT`               | HTTP server port                             |
 | `DATABASE_URL`       | PostgreSQL connection string                 |
+| `REDIS_URL`          | Redis connection URL (defaults to localhost) |
 | `JWT_SECRET`         | Secret used to sign and verify access tokens |
 | `JWT_EXPIRES_IN`     | JWT lifetime, for example `1h` or `7d`       |
 | `BCRYPT_SALT_ROUNDS` | bcrypt work factor from 4 through 15         |
@@ -292,6 +315,16 @@ Content-Type: application/json
 
 Only the authenticated user's reading from today can be updated. Ownership is included in database lookups and updates; another user's reading is reported as not found.
 
+### Delete a reading
+
+```http
+DELETE /api/v1/readings/<reading-id>
+Authorization: Bearer <accessToken>
+```
+
+Only a reading owned by the authenticated user and recorded today can be deleted. A successful
+create, update, or delete advances that user's report-cache generation after the database change.
+
 ## Reports API
 
 Reports are scoped to the authenticated user and include readings, date bounds, and summary metrics (`totalReadings`, `averageValue`, `minimumValue`, and `maximumValue`). The `year` period is the current month plus the prior eleven calendar months; `week` is today plus the previous six calendar days. Date bounds use UTC calendar dates and include both endpoints.
@@ -304,6 +337,9 @@ Authorization: Bearer <accessToken>
 ```
 
 The selected period is required and must be `day`, `week`, or `year`. The response is available at `data.report`.
+Calculated report DTOs are cached in Redis for five minutes. Keys include the authenticated user,
+period, UTC date window, and that user's cache generation. A reading mutation advances the
+generation so older report entries are no longer used; PostgreSQL remains the source of truth.
 
 ## Error responses
 
@@ -333,7 +369,10 @@ npm run test:readings
 npm run format
 ```
 
-The backend Vitest suite covers authentication behavior. The Jest suite covers reading filters, pagination, create/update rules, report periods, and authentication. In `frontend/`, run `npm test`, `npm run test:coverage`, `npm run typecheck`, `npm run lint`, and `npm run build`.
+The backend Vitest suite covers authentication behavior. The Jest suite covers reading filters,
+pagination, create/update/delete rules, report periods, report caching, invalidation, and Redis
+failure fallback. These tests mock Redis and do not require a Redis server. In `frontend/`, run
+`npm test`, `npm run test:coverage`, `npm run typecheck`, `npm run lint`, and `npm run build`.
 
 ## Current implementation status
 
@@ -347,8 +386,9 @@ Implemented:
 - Password hashing and JWT utilities
 - Authentication validation and rate limiting
 - User-scoped paginated readings retrieval with date, range, month/year, and slot filters
-- Today-only reading creation and editing with four daily slots and duplicate protections
+- Today-only reading creation, editing, and deletion with four daily slots and duplicate protections
 - User-scoped day, week, and year reports with summary metrics
+- Redis report cache with per-user generation invalidation and PostgreSQL fallback
 - Protected frontend dashboard, reading history, and glucose trend chart
 - Health endpoint
 - Backend and React Testing Library coverage
