@@ -28,12 +28,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
-function getLocalDate(): string {
+function getTodayUtc(): string {
   const date = new Date();
-  const year = date.getFullYear().toString().padStart(4, "0");
-  const month = (date.getMonth() + 1).toString().padStart(2, "0");
-  const day = date.getDate().toString().padStart(2, "0");
-  return `${year}-${month}-${day}`;
+  return date.toISOString().slice(0, 10);
 }
 
 function isValidCalendarDate(value: string): boolean {
@@ -54,8 +51,10 @@ function validateFields(fields: ReadingFormFields): FieldErrors {
     errors.date = "Date is required.";
   } else if (!isValidCalendarDate(fields.date)) {
     errors.date = "Please enter a valid date in YYYY-MM-DD format.";
-  } else if (fields.date > getLocalDate()) {
+  } else if (fields.date > getTodayUtc()) {
     errors.date = "Date cannot be in the future.";
+  } else if (fields.date !== getTodayUtc()) {
+    errors.date = "Readings can only be recorded for today.";
   }
 
   if (!fields.slot) {
@@ -167,7 +166,7 @@ function getInitialFields(
   initialReading?: ReadingFormValues,
 ): ReadingFormFields {
   return {
-    date: initialReading?.date ?? getLocalDate(),
+    date: initialReading?.date ?? getTodayUtc(),
     slot: initialReading?.slot ?? "",
     value: initialReading ? String(initialReading.value) : "",
   };
@@ -235,6 +234,8 @@ export function ReadingForm({ initialReading, onSubmit }: ReadingFormProps) {
           id="reading-date"
           inputMode="numeric"
           name="date"
+          max={getTodayUtc()}
+          min={getTodayUtc()}
           onChange={(event) => updateField("date", event.currentTarget.value)}
           placeholder="YYYY-MM-DD"
           type="text"

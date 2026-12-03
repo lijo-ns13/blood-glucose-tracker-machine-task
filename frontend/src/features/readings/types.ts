@@ -1,8 +1,8 @@
 export const readingSlots = [
   "MORNING",
-  "AFTER_BREAKFAST",
-  "AFTER_LUNCH",
-  "AFTER_DINNER",
+  "AFTERNOON",
+  "EVENING",
+  "NIGHT",
 ] as const;
 
 export type ReadingSlot = (typeof readingSlots)[number];

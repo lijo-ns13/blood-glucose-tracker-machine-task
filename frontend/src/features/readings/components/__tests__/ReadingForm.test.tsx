@@ -4,8 +4,12 @@ import { describe, expect, it, vi } from "vitest";
 import { ReadingForm } from "../ReadingForm";
 import type { ReadingFormProps, ReadingFormValues } from "../../types";
 
+function todayUtc(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
 const existingReading: ReadingFormValues = {
-  date: "2020-12-03",
+  date: todayUtc(),
   slot: "MORNING",
   value: 110,
 };
@@ -24,7 +28,7 @@ async function fillValidForm(user: ReturnType<typeof userEvent.setup>) {
   );
   await user.selectOptions(
     screen.getByRole("combobox", { name: "Reading slot" }),
-    "AFTER_BREAKFAST",
+    "AFTERNOON",
   );
   await user.type(
     screen.getByRole("spinbutton", { name: "Glucose value (mg/dL)" }),
@@ -32,13 +36,10 @@ async function fillValidForm(user: ReturnType<typeof userEvent.setup>) {
   );
 }
 
-function tomorrowLocalDate(): string {
+function tomorrowUtcDate(): string {
   const tomorrow = new Date();
-  tomorrow.setDate(tomorrow.getDate() + 1);
-  const year = tomorrow.getFullYear().toString().padStart(4, "0");
-  const month = (tomorrow.getMonth() + 1).toString().padStart(2, "0");
-  const day = tomorrow.getDate().toString().padStart(2, "0");
-  return `${year}-${month}-${day}`;
+  tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
+  return tomorrow.toISOString().slice(0, 10);
 }
 
 describe("ReadingForm rendering", () => {
@@ -148,7 +149,7 @@ describe("ReadingForm validation", () => {
     await fillValidForm(user);
     const dateInput = screen.getByRole("textbox", { name: "Date" });
     await user.clear(dateInput);
-    await user.type(dateInput, tomorrowLocalDate());
+    await user.type(dateInput, tomorrowUtcDate());
     await user.click(screen.getByRole("button", { name: "Save reading" }));
 
     expect(
@@ -183,7 +184,7 @@ describe("ReadingForm submission", () => {
     await waitFor(() => {
       expect(onSubmit).toHaveBeenCalledWith({
         date: existingReading.date,
-        slot: "AFTER_BREAKFAST",
+        slot: "AFTERNOON",
         value: 110,
       });
     });
@@ -215,7 +216,7 @@ describe("ReadingForm submission", () => {
 });
 
 describe("ReadingForm edit mode", () => {
-  it("submits updated date, slot, and glucose value", async () => {
+  it("submits an updated slot and glucose value for today's reading", async () => {
     const user = userEvent.setup();
     const { onSubmit } = renderForm({ initialReading: existingReading });
     const dateInput = screen.getByRole("textbox", { name: "Date" });
@@ -225,19 +226,34 @@ describe("ReadingForm edit mode", () => {
     });
 
     await user.clear(dateInput);
-    await user.type(dateInput, "2020-12-04");
-    await user.selectOptions(slotInput, "AFTER_DINNER");
+    await user.type(dateInput, existingReading.date);
+    await user.selectOptions(slotInput, "NIGHT");
     await user.clear(glucoseInput);
     await user.type(glucoseInput, "145");
     await user.click(screen.getByRole("button", { name: "Update reading" }));
 
     await waitFor(() => {
       expect(onSubmit).toHaveBeenCalledWith({
-        date: "2020-12-04",
-        slot: "AFTER_DINNER",
+        date: existingReading.date,
+        slot: "NIGHT",
         value: 145,
       });
     });
+  });
+
+  it("does not allow changing an existing reading to another date", async () => {
+    const user = userEvent.setup();
+    const { onSubmit } = renderForm({ initialReading: existingReading });
+    const dateInput = screen.getByRole("textbox", { name: "Date" });
+
+    await user.clear(dateInput);
+    await user.type(dateInput, "2020-12-04");
+    await user.click(screen.getByRole("button", { name: "Update reading" }));
+
+    expect(
+      await screen.findByText("Readings can only be recorded for today."),
+    ).toBeInTheDocument();
+    expect(onSubmit).not.toHaveBeenCalled();
   });
 });
 
