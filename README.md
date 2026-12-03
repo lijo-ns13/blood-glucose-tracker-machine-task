@@ -10,17 +10,18 @@ Sweety is a full-stack web application for recording daily blood glucose reading
 - Record up to four readings per day: **Morning**, **Afternoon**, **Evening**, and **Night**.
 - Create and edit readings for today. A user can only read or change their own data.
 - Browse paginated reading history and filter the API by date, date range, month/year, or slot.
-- Review a glucose chart and summary statistics for today, the last seven calendar days, or the trailing twelve calendar months.
+- Explore an interactive glucose chart with daily, Monday-based weekly, monthly, and custom date-range views, period comparisons, and daily summaries.
 - Validate API inputs with Zod and enforce one reading per user/date/slot in the database.
 
 ## Technology
 
 | Area             | Stack                                                        |
 | ---------------- | ------------------------------------------------------------ |
-| Frontend         | React 19, TypeScript, Vite, CSS                              |
+| Frontend         | React 19, TypeScript, Vite, Recharts, responsive CSS         |
 | Frontend testing | Vitest, React Testing Library, `user-event`, Jest DOM, jsdom |
 | Backend          | Node.js, Express, TypeScript, Zod                            |
 | Data             | PostgreSQL, Prisma ORM                                       |
+| Cache            | Redis (report cache with PostgreSQL fallback)                |
 | Authentication   | JWT bearer tokens, bcrypt                                    |
 | Backend quality  | Vitest, Jest, ESLint, TypeScript                             |
 
@@ -46,7 +47,7 @@ DTOs and mappers keep API responses separate from database models. Reading queri
 │   ├── src/modules/
 │   │   ├── auth/               # Registration, login, current-user endpoint
 │   │   ├── readings/           # Reading list, create, and update
-│   │   └── reports/            # Day/week/year summaries
+│   │   └── reports/            # User-scoped period and date-range analytics
 │   └── tests/
 └── frontend/
     └── src/
@@ -79,14 +80,15 @@ Copy-Item .env.example .env
 
 Edit `backend\.env` and set `DATABASE_URL` to your PostgreSQL connection string. Replace the example `JWT_SECRET` with a private random secret of at least 32 characters. The example defaults are:
 
-| Variable             | Purpose                      | Default                 |
-| -------------------- | ---------------------------- | ----------------------- |
-| `PORT`               | API port                     | `3000`                  |
-| `DATABASE_URL`       | PostgreSQL connection        | Local `sweety` database |
-| `JWT_SECRET`         | Token signing secret         | Replace before use      |
-| `JWT_EXPIRES_IN`     | Access-token lifetime        | `1h`                    |
-| `BCRYPT_SALT_ROUNDS` | Password hashing work factor | `12`                    |
-| `CLIENT_URL`         | Allowed frontend origin      | `http://localhost:5173` |
+| Variable             | Purpose                      | Default                  |
+| -------------------- | ---------------------------- | ------------------------ |
+| `PORT`               | API port                     | `3000`                   |
+| `DATABASE_URL`       | PostgreSQL connection        | Local `sweety` database  |
+| `REDIS_URL`          | Optional report cache        | `redis://localhost:6379` |
+| `JWT_SECRET`         | Token signing secret         | Replace before use       |
+| `JWT_EXPIRES_IN`     | Access-token lifetime        | `1h`                     |
+| `BCRYPT_SALT_ROUNDS` | Password hashing work factor | `12`                     |
+| `CLIENT_URL`         | Allowed frontend origin      | `http://localhost:5173`  |
 
 Generate Prisma Client, apply the migrations, then start the API:
 
@@ -224,13 +226,24 @@ Successful list responses include:
 
 ### Reports
 
-| Method | Endpoint               | Period                                                |
-| ------ | ---------------------- | ----------------------------------------------------- |
-| `GET`  | `/reports?period=day`  | Today                                                 |
-| `GET`  | `/reports?period=week` | Today and the previous six calendar days              |
-| `GET`  | `/reports?period=year` | Current month and the previous eleven calendar months |
+| Method | Endpoint                                           | Period                                                |
+| ------ | -------------------------------------------------- | ----------------------------------------------------- |
+| `GET`  | `/reports?period=day`                              | Today                                                 |
+| `GET`  | `/reports?period=week`                             | Today and the previous six calendar days              |
+| `GET`  | `/reports?period=month`                            | Current month to date                                 |
+| `GET`  | `/reports?period=year`                             | Current month and the previous eleven calendar months |
+| `GET`  | `/reports?period=custom&startDate=...&endDate=...` | Inclusive custom date range                           |
 
-Reports are user-scoped and return ordered readings, inclusive date bounds, and `totalReadings`, `averageValue`, `minimumValue`, and `maximumValue`. Date handling uses UTC calendar dates to avoid timezone shifts.
+Reports are user-scoped and return ordered readings, inclusive date bounds, and `totalReadings`, `averageValue`, `minimumValue`, and `maximumValue`. The dashboard uses explicit `startDate` and `endDate` parameters to visualize selected periods without truncating results to the readings list page size:
+
+```text
+GET /reports?period=day&startDate=2026-12-03&endDate=2026-12-03
+GET /reports?period=week&startDate=2026-11-30&endDate=2026-12-03
+GET /reports?period=month&startDate=2026-12-01&endDate=2026-12-03
+GET /reports?period=custom&startDate=2026-11-01&endDate=2026-11-15
+```
+
+Weeks begin on Monday. Date-only bounds are stored and queried as UTC calendar dates; reading timestamps are displayed in the browser's local timezone. Report DTOs are cached for five minutes in Redis and invalidated per user after successful reading changes. If Redis is unavailable, reports are calculated from PostgreSQL.
 
 ### Errors
 
@@ -246,8 +259,8 @@ Errors use a consistent JSON envelope. Validation errors include field-level det
 
 ## Latest verification
 
-- Backend: 9 Vitest tests and 32 Jest tests passed.
-- Frontend: 19 Vitest/React Testing Library tests passed.
+- Backend: 9 Vitest tests and 45 Jest tests passed.
+- Frontend: 40 Vitest/React Testing Library tests passed (including analytics).
 - Reading-form coverage: **95.69% statements**, **92.63% branches**, **100% functions**, and **95.55% lines**.
 - Backend and frontend typechecks, linters, production builds, and Prisma schema validation passed.
 
@@ -273,14 +286,14 @@ npm run lint
 npm run build
 ```
 
-The reading-form tests cover accessible rendering, validation, create/update submission, loading and duplicate-submit behavior, and API error messages. Dashboard tests exercise the login-to-dashboard flow and API-backed reading creation.
+The reading-form tests cover accessible rendering, validation, create/update submission, loading and duplicate-submit behavior, and API error messages. Dashboard tests exercise the login-to-dashboard flow, API-backed reading creation, analytics periods, range navigation, and trend calculations.
 
 ## Assignment highlights
 
 - **Security:** bearer-token authentication, password hashing, rate-limited auth endpoints, CORS/Helmet, strict validation, and database-level owner filtering.
 - **Data integrity:** PostgreSQL date-only reading dates and a unique user/date/slot constraint; historical duplicate rows cause the slot migration to stop with an explicit error rather than silently discarding data.
 - **Maintainability:** separate auth, readings, and reports modules with controller/service/repository/DTO/mapper responsibilities.
-- **User experience:** protected dashboard, four daily slots, edit flow, paginated history, range reports, accessible controls, and responsive layout.
+- **User experience:** protected dashboard, four daily slots, edit flow, paginated history, interactive analytics, accessible controls, and responsive layout.
 - **Verification:** frontend coverage is focused on user-visible form behavior rather than snapshots or an arbitrary 100% threshold.
 
 ## More details

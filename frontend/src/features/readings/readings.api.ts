@@ -25,7 +25,7 @@ export interface ReadingListResult {
 }
 
 export interface ReadingReport {
-  period: "day" | "week" | "year";
+  period: "day" | "week" | "month" | "year" | "custom";
   startDate: string;
   endDate: string;
   summary: {
@@ -73,9 +73,15 @@ export function updateReading(
 export async function getReadingReport(
   token: string,
   period: ReadingReport["period"],
+  range?: { startDate: string; endDate: string },
 ): Promise<ReadingReport> {
+  const query = new URLSearchParams({ period });
+  if (range) {
+    query.set("startDate", range.startDate);
+    query.set("endDate", range.endDate);
+  }
   const result = await apiRequest<{ report: ReadingReport }>(
-    `/reports?period=${period}`,
+    `/reports?${query.toString()}`,
     { token },
   );
   return result.report;

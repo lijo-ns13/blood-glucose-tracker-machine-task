@@ -108,7 +108,7 @@ describe("authenticated app", () => {
       screen.getByRole("heading", { name: "All readings" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("heading", { name: "Glucose report" }),
+      screen.getByRole("heading", { name: "Blood Glucose Analytics" }),
     ).toBeInTheDocument();
     await userEventInstance.selectOptions(
       screen.getByRole("combobox", { name: "Reading slot" }),

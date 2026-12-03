@@ -4,12 +4,12 @@ import { ReadingForm } from "../readings/components/ReadingForm";
 import type { ReadingFormValues } from "../readings/types";
 import {
   createReading,
-  getReadingReport,
   listReadings,
   updateReading,
 } from "../readings/readings.api";
-import type { Reading, ReadingReport } from "../readings/readings.api";
+import type { Reading } from "../readings/readings.api";
 import type { SafeUser } from "../auth/types";
+import { AnalyticsDashboard } from "../analytics/AnalyticsDashboard";
 
 interface DashboardProps {
   token: string;
@@ -17,13 +17,10 @@ interface DashboardProps {
   onLogout: () => void;
 }
 
-type ReportPeriod = ReadingReport["period"];
-
 interface DashboardData {
   todayReadings: Reading[];
   historyReadings: Reading[];
   historyPages: number;
-  report: ReadingReport;
 }
 
 interface DashboardLoadResult {
@@ -52,57 +49,6 @@ function errorMessage(error: unknown): string {
   return error instanceof Error
     ? error.message
     : "We could not load your readings. Please try again.";
-}
-
-function GlucoseChart({ report }: { report: ReadingReport }) {
-  const chartWidth = 800;
-  const chartHeight = 260;
-  const points = report.readings.map((reading, index) => {
-    const x =
-      report.readings.length < 2
-        ? chartWidth / 2
-        : 36 + (index / (report.readings.length - 1)) * (chartWidth - 72);
-    const y =
-      chartHeight - 24 - ((reading.value - 40) / 560) * (chartHeight - 52);
-    return { x, y, reading };
-  });
-  const pointLine = points.map(({ x, y }) => `${x},${y}`).join(" ");
-
-  if (points.length === 0) {
-    return <p className="empty-state">No readings in this reporting period.</p>;
-  }
-
-  return (
-    <svg
-      aria-label={`Glucose readings from ${displayDate(report.startDate)} to ${displayDate(report.endDate)}`}
-      className="glucose-chart"
-      role="img"
-      viewBox={`0 0 ${chartWidth} ${chartHeight}`}
-    >
-      {[0, 1, 2, 3].map((line) => {
-        const y = 24 + line * 65;
-        const value = 600 - line * 140;
-        return (
-          <g key={line}>
-            <line className="chart-grid" x1="36" x2="780" y1={y} y2={y} />
-            <text className="chart-label" x="0" y={y + 4}>
-              {value}
-            </text>
-          </g>
-        );
-      })}
-      {points.length > 1 && (
-        <polyline className="chart-line" points={pointLine} />
-      )}
-      {points.map(({ x, y, reading }) => (
-        <circle className="chart-point" cx={x} cy={y} key={reading.id} r="5">
-          <title>
-            {`${displayDate(reading.date)} · ${reading.slot.replaceAll("_", " ")} · ${reading.value} mg/dL`}
-          </title>
-        </circle>
-      ))}
-    </svg>
-  );
 }
 
 function ReadingList({
@@ -146,13 +92,12 @@ function ReadingList({
 
 export function Dashboard({ token, user, onLogout }: DashboardProps) {
   const [historyPage, setHistoryPage] = useState(1);
-  const [period, setPeriod] = useState<ReportPeriod>("day");
   const [editing, setEditing] = useState<Reading | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [loadResult, setLoadResult] = useState<DashboardLoadResult | null>(
     null,
   );
-  const requestKey = `${historyPage}:${period}:${refreshKey}`;
+  const requestKey = `${historyPage}:${refreshKey}`;
 
   useEffect(() => {
     let active = true;
@@ -174,9 +119,8 @@ export function Dashboard({ token, user, onLogout }: DashboardProps) {
           limit: "10",
         }).toString(),
       ),
-      getReadingReport(token, period),
     ])
-      .then(([today, history, nextReport]) => {
+      .then(([today, history]) => {
         if (!active) return;
         setLoadResult({
           requestKey,
@@ -184,7 +128,6 @@ export function Dashboard({ token, user, onLogout }: DashboardProps) {
             todayReadings: today.readings,
             historyReadings: history.readings,
             historyPages: history.pagination.totalPages,
-            report: nextReport,
           },
         });
       })
@@ -200,7 +143,7 @@ export function Dashboard({ token, user, onLogout }: DashboardProps) {
     return () => {
       active = false;
     };
-  }, [historyPage, onLogout, period, refreshKey, requestKey, token]);
+  }, [historyPage, onLogout, refreshKey, requestKey, token]);
 
   const loading = loadResult?.requestKey !== requestKey;
   const dashboardData = loading ? undefined : loadResult?.data;
@@ -218,6 +161,12 @@ export function Dashboard({ token, user, onLogout }: DashboardProps) {
 
   function beginEdit(reading: Reading) {
     setEditing(reading);
+    document
+      .getElementById("reading-entry")
+      ?.scrollIntoView({ behavior: "smooth" });
+  }
+
+  function goToReadingEntry() {
     document
       .getElementById("reading-entry")
       ?.scrollIntoView({ behavior: "smooth" });
@@ -320,71 +269,12 @@ export function Dashboard({ token, user, onLogout }: DashboardProps) {
             )}
           </section>
 
-          <section aria-labelledby="report-heading" className="panel">
-            <div className="section-heading">
-              <div>
-                <p className="eyebrow">Trends</p>
-                <h2 id="report-heading">Glucose report</h2>
-              </div>
-              <label className="period-picker">
-                <span>Reporting period</span>
-                <select
-                  onChange={(event) =>
-                    setPeriod(event.currentTarget.value as ReportPeriod)
-                  }
-                  value={period}
-                >
-                  <option value="day">Today</option>
-                  <option value="week">Last 7 days</option>
-                  <option value="year">Last 12 months</option>
-                </select>
-              </label>
-            </div>
-            {dashboardData.report && (
-              <>
-                <p className="report-range">
-                  {displayDate(dashboardData.report.startDate)} –{" "}
-                  {displayDate(dashboardData.report.endDate)}
-                </p>
-                <div className="summary-grid">
-                  <div>
-                    <span>Readings</span>
-                    <strong>
-                      {dashboardData.report.summary.totalReadings}
-                    </strong>
-                  </div>
-                  <div>
-                    <span>Average</span>
-                    <strong>
-                      {dashboardData.report.summary.averageValue ?? "—"}
-                      {dashboardData.report.summary.averageValue === null
-                        ? ""
-                        : " mg/dL"}
-                    </strong>
-                  </div>
-                  <div>
-                    <span>Lowest</span>
-                    <strong>
-                      {dashboardData.report.summary.minimumValue ?? "—"}
-                      {dashboardData.report.summary.minimumValue === null
-                        ? ""
-                        : " mg/dL"}
-                    </strong>
-                  </div>
-                  <div>
-                    <span>Highest</span>
-                    <strong>
-                      {dashboardData.report.summary.maximumValue ?? "—"}
-                      {dashboardData.report.summary.maximumValue === null
-                        ? ""
-                        : " mg/dL"}
-                    </strong>
-                  </div>
-                </div>
-                <GlucoseChart report={dashboardData.report} />
-              </>
-            )}
-          </section>
+          <AnalyticsDashboard
+            onGoToEntry={goToReadingEntry}
+            onLogout={onLogout}
+            refreshKey={refreshKey}
+            token={token}
+          />
 
           <section aria-labelledby="history-heading" className="panel">
             <div className="section-heading">
