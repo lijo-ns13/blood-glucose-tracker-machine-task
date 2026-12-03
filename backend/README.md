@@ -1,6 +1,6 @@
 # Sweety - Blood Glucose Tracker
 
-Sweety is a production-oriented backend foundation for a blood glucose tracking application. This repository currently implements PostgreSQL infrastructure, shared application plumbing, and a complete authentication module. Readings and reports are intentionally not implemented yet.
+Sweety is a production-oriented backend foundation for a blood glucose tracking application. This repository implements PostgreSQL infrastructure, shared application plumbing, authentication, and a paginated, filterable endpoint for retrieving a user's glucose readings. Reading creation and reports are not implemented yet.
 
 ## Technology stack
 
@@ -16,6 +16,7 @@ Sweety is a production-oriented backend foundation for a blood glucose tracking 
 - express-rate-limit
 - Pino
 - Vitest
+- Jest (readings query and pagination tests)
 - ESLint and Prettier
 
 ## Architecture
@@ -45,7 +46,7 @@ src/
   common/
   modules/
     auth/
-    readings/       # Structural placeholder only
+    readings/       # List endpoint only; no create/update/delete
     reports/        # Structural placeholder only
 tests/
 ```
@@ -141,7 +142,7 @@ GET /health
 
 ## Database schema
 
-The initial schema contains only the `User` model:
+The schema contains a `User` model and a `GlucoseReading` model. A reading belongs to one user and stores its calendar date as a PostgreSQL `DATE`, avoiding timezone shifts in day-based filters. Reading slots are a PostgreSQL enum.
 
 | Field       | Type     | Constraint                |
 | ----------- | -------- | ------------------------- |
@@ -152,7 +153,7 @@ The initial schema contains only the `User` model:
 | `createdAt` | DateTime | Defaults to creation time |
 | `updatedAt` | DateTime | Updated by Prisma         |
 
-Glucose readings are deliberately excluded from this phase.
+Readings are indexed by user and date for owner-scoped listing, with an additional user/slot/date index for slot filters.
 
 ## Authentication API
 
@@ -209,6 +210,43 @@ GET /api/v1/auth/me
 Authorization: Bearer <accessToken>
 ```
 
+## Readings API
+
+All readings are scoped to the authenticated user. Supply a JWT using `Authorization: Bearer <accessToken>`; `userId` is never accepted as a filter.
+
+### List readings
+
+```http
+GET /api/v1/readings?page=1&limit=10
+Authorization: Bearer <accessToken>
+```
+
+Query parameters:
+
+| Parameter               | Default | Description                                                                                        |
+| ----------------------- | ------- | -------------------------------------------------------------------------------------------------- |
+| `page`                  | `1`     | Positive integer page number                                                                       |
+| `limit`                 | `10`    | Positive integer page size, maximum `100`                                                          |
+| `date`                  | —       | One calendar date in `YYYY-MM-DD` format                                                           |
+| `startDate` / `endDate` | —       | Inclusive date range; both are required                                                            |
+| `month` / `year`        | —       | Calendar month and year; both are required; years from 1900 through the current year are supported |
+| `slot`                  | —       | `MORNING`, `AFTER_BREAKFAST`, `AFTER_LUNCH`, or `AFTER_DINNER`                                     |
+| `sortBy`                | `date`  | Currently supports `date`                                                                          |
+| `sortOrder`             | `desc`  | `asc` or `desc`; equal dates are ordered by ID for stable pagination                               |
+
+`date` cannot be combined with a date range or month/year filters. A date range cannot be combined with month/year filters. Future dates and future months are rejected.
+
+Examples:
+
+```text
+GET /api/v1/readings?date=2020-12-03
+GET /api/v1/readings?startDate=2020-12-01&endDate=2020-12-15
+GET /api/v1/readings?month=12&year=2020&slot=AFTER_LUNCH&page=1&limit=20
+GET /api/v1/readings?startDate=2020-12-01&endDate=2020-12-15&slot=MORNING&page=1&limit=10
+```
+
+Successful responses contain `data.readings` and `data.pagination` (`currentPage`, `limit`, `totalRecords`, `totalPages`, `hasNextPage`, and `hasPreviousPage`). Readings are retrieved and counted with the same database-level owner and filter conditions.
+
 ## Error responses
 
 Errors use a consistent response:
@@ -233,10 +271,11 @@ npm run typecheck
 npm run lint
 npm test
 npm run test:watch
+npm run test:readings:watch
 npm run format
 ```
 
-The initial tests cover registration and login validation, password hashing and comparison, duplicate email handling, successful login, and invalid credentials.
+The Vitest suite covers authentication validation and service behavior. The Jest readings suite covers query validation, date and month conditions, owner scoping, combined filters, sorting inputs, empty results, and pagination boundaries.
 
 ## Current implementation status
 
@@ -249,15 +288,14 @@ Implemented:
 - Complete authentication module
 - Password hashing and JWT utilities
 - Authentication validation and rate limiting
+- User-scoped paginated readings retrieval with date, range, month/year, and slot filters
 - Health endpoint
 - Unit test foundation
 
 Not implemented:
 
-- GlucoseReading model
-- Reading CRUD
+- Reading creation, update, and deletion
 - Glucose validation business rules
 - Daily, monthly, or month-to-date reports
 - Charts
-- Readings module behavior
 - Reports module behavior

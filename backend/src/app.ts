@@ -5,6 +5,7 @@ import authRoutes from './modules/auth/routes/auth.routes';
 import { env } from './config/env';
 import { errorHandler } from './common/middleware/errorHandler';
 import { notFoundHandler } from './common/middleware/notFoundHandler';
+import readingRoutes from './modules/readings/routes/reading.routes';
 
 export function createApp(): Express {
   const app = express();
@@ -18,7 +19,13 @@ export function createApp(): Express {
   );
   app.use(express.json({ limit: '1mb' }));
   app.disable('x-powered-by');
-
+  
+  app.get("/",(_request,response)=>{
+    response.status(200).json({
+      success:true,
+      message:"Home page"
+    })
+  })
   app.get('/health', (_request, response) => {
     response.status(200).json({
       success: true,
@@ -31,6 +38,7 @@ export function createApp(): Express {
   });
 
   app.use('/api/v1/auth', authRoutes);
+  app.use('/api/v1/readings', readingRoutes);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

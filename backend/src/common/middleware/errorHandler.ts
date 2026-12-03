@@ -9,13 +9,18 @@ export const errorHandler: ErrorRequestHandler = (error, _request, response, _ne
   if (error instanceof ZodError) {
     const validationError = new ValidationError(
       'Validation failed',
-      error.issues.map((issue) => ({
-        field:
-          issue.path
-            .filter((part) => part !== 'body' && part !== 'query' && part !== 'params')
-            .join('.') || 'body',
-        message: issue.message,
-      })),
+      error.issues.map((issue) => {
+        const fieldPath = issue.path
+          .filter((part) => part !== 'body' && part !== 'query' && part !== 'params')
+          .join('.');
+        const fallbackField =
+          issue.path[0] === 'query' ? 'query' : issue.path[0] === 'params' ? 'params' : 'body';
+
+        return {
+          field: fieldPath || fallbackField,
+          message: issue.message,
+        };
+      }),
     );
     response.status(validationError.statusCode).json({
       success: false,

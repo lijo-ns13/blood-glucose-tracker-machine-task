@@ -14,6 +14,31 @@ model User {
   password  String
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
+  readings  GlucoseReading[]
 
   @@map("users")
+}
+
+enum ReadingSlot {
+  MORNING
+  AFTER_BREAKFAST
+  AFTER_LUNCH
+  AFTER_DINNER
+
+  @@map("reading_slot")
+}
+
+model GlucoseReading {
+  id        String      @id @default(uuid()) @db.Uuid
+  userId    String      @db.Uuid @map("user_id")
+  date      DateTime    @db.Date
+  slot      ReadingSlot
+  value     Float
+  createdAt DateTime    @default(now()) @map("created_at")
+  updatedAt DateTime    @updatedAt @map("updated_at")
+  user      User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, date, id])
+  @@index([userId, slot, date, id])
+  @@map("glucose_readings")
 }
