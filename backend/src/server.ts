@@ -3,6 +3,7 @@ import { createApp } from './app';
 import { prisma } from './config/database';
 import { env } from './config/env';
 import { logger } from './config/logger';
+import { closeRedis, connectRedis } from './config/redis';
 
 const app = createApp();
 const server: Server = createServer(app);
@@ -15,7 +16,13 @@ async function shutdown(signal: string): Promise<void> {
       process.exitCode = 1;
     }
 
-    await prisma.$disconnect();
+    const shutdownResults = await Promise.allSettled([prisma.$disconnect(), closeRedis()]);
+    for (const result of shutdownResults) {
+      if (result.status === 'rejected') {
+        logger.error({ err: result.reason }, 'Error while closing a service connection');
+        process.exitCode = 1;
+      }
+    }
     process.exit();
   });
 
@@ -25,6 +32,7 @@ async function shutdown(signal: string): Promise<void> {
   }, 10_000).unref();
 }
 
+connectRedis();
 server.listen(env.PORT, () => {
   logger.info({ port: env.PORT, environment: env.NODE_ENV }, 'Sweety API started');
 });
