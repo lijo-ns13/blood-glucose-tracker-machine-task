@@ -59,7 +59,7 @@ tests/
 - npm
 - PostgreSQL 14 or newer
 - Redis 7+ (optional for running the API; reports use PostgreSQL if Redis is unavailable)
-- Docker, if running Redis in a container
+- Docker Compose, if running the backend stack in containers
 
 ## Installation
 
@@ -74,7 +74,7 @@ and `REDIS_URL` if Redis is not available at `redis://localhost:6379`.
 
 ### Start Redis locally
 
-This project does not use Docker Compose. Start a local Redis container with:
+For local development without the full Docker Compose stack, start a Redis container with:
 
 ```bash
 docker run --name sweety-redis -p 6379:6379 -d redis:7-alpine

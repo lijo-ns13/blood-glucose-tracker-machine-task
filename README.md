@@ -64,6 +64,83 @@ DTOs and mappers keep API responses separate from database models. Reading queri
 
 ## Run locally
 
+### Run the backend with Docker Compose
+
+The Compose stack runs the backend API, PostgreSQL, and Redis as separate containers. The API
+image uses a multi-stage build; PostgreSQL and Redis data are stored in named volumes. This
+repository has no BullMQ package or worker implementation, so the stack does not invent a
+background worker.
+
+Copy the Docker-specific example file without changing your existing `backend/.env`:
+
+```powershell
+Copy-Item .env.docker.example .env.docker
+```
+
+Edit `.env.docker` before use. Set a private `JWT_SECRET` of at least 32 characters and use a
+strong local `POSTGRES_PASSWORD`; keep that password consistent with the password in
+`DATABASE_URL`. This file is ignored by Git. The example is for local development, not
+production secret management.
+
+Docker environment variables:
+
+| Variable | Purpose |
+| --- | --- |
+| `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | Initialize the PostgreSQL container |
+| `DATABASE_URL` | Backend connection string; use hostname `postgres` |
+| `REDIS_URL` | Backend Redis URL; use hostname `redis` |
+| `NODE_ENV`, `PORT` | Backend runtime mode and container port |
+| `JWT_SECRET`, `JWT_EXPIRES_IN`, `BCRYPT_SALT_ROUNDS` | Authentication and password hashing |
+| `CLIENT_URL` | Allowed browser origin for CORS |
+| `POSTGRES_HOST_PORT`, `REDIS_HOST_PORT`, `API_HOST_PORT` | Optional host port mappings (defaults: `5432`, `6379`, `3000`) |
+
+Build the API image and start the database/cache first:
+
+```powershell
+docker compose --env-file .env.docker config
+docker compose --env-file .env.docker build
+docker compose --env-file .env.docker up -d postgres redis
+```
+
+After PostgreSQL is healthy, apply the checked-in migrations once, then start the API:
+
+```powershell
+docker compose --env-file .env.docker run --rm migrate
+docker compose --env-file .env.docker up -d
+docker compose --env-file .env.docker ps
+Invoke-RestMethod http://localhost:3000/health
+```
+
+The one-shot `migrate` service uses the build stage, which contains the Prisma CLI. The runtime
+API image intentionally contains only production dependencies, so migrations are not run from
+the API startup or through `docker compose exec backend`. The migration command uses
+`prisma migrate deploy`, never `prisma migrate dev`.
+
+Useful operations:
+
+```powershell
+docker compose --env-file .env.docker logs -f backend
+docker compose --env-file .env.docker exec redis redis-cli ping
+docker compose --env-file .env.docker exec postgres psql -U sweety -d sweety
+docker compose --env-file .env.docker up -d postgres redis
+docker compose --env-file .env.docker up -d backend
+docker compose --env-file .env.docker build backend
+docker compose --env-file .env.docker down
+```
+
+PostgreSQL is available to local tools at `localhost:5432` by default and Redis at
+`localhost:6379`. If those host ports are already in use, set `POSTGRES_HOST_PORT` or
+`REDIS_HOST_PORT` in `.env.docker`; the API host port is configurable with `API_HOST_PORT`.
+Container-to-container connections use `postgres:5432` and `redis:6379`. The PostgreSQL
+password for `psql` is the value of `POSTGRES_PASSWORD` in `.env.docker`. `down` preserves
+named volumes; `docker compose down -v` deletes the database and Redis data.
+
+To run only the API and its required dependencies, start PostgreSQL and Redis, run the migration
+command above, then use `up -d backend`. After backend source changes, run `docker compose
+--env-file .env.docker build backend` and `docker compose --env-file .env.docker up -d backend`.
+The project currently has no Nodemailer configuration, so the Docker environment does not add
+unused SMTP settings.
+
 ### 1. Configure PostgreSQL
 
 Create a PostgreSQL database (for example, `sweety`) and make sure the database server is running.
