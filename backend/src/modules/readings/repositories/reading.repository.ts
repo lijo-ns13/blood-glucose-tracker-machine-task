@@ -1,6 +1,8 @@
 import { Prisma, type GlucoseReading } from '@prisma/client';
 import { prisma } from '../../../config/database';
+import { ConflictError } from '../../../common/errors/AppError';
 import type { ReadingListQuery } from '../dto/reading.validation';
+import type { ReadingWriteInput } from '../dto/reading-write.validation';
 
 type ReadingWhereInput = Prisma.GlucoseReadingWhereInput;
 
@@ -16,6 +18,20 @@ export interface ReadingRepository {
     query: ReadingListQuery,
     options: ReadingListOptions,
   ): Promise<{ readings: GlucoseReading[]; totalRecords: number }>;
+  countByUserAndDate(userId: string, date: Date): Promise<number>;
+  findByUserDateAndSlot(
+    userId: string,
+    date: Date,
+    slot: ReadingWriteInput['slot'],
+    excludedId?: string,
+  ): Promise<GlucoseReading | null>;
+  findByIdForUser(id: string, userId: string): Promise<GlucoseReading | null>;
+  create(data: ReadingWriteInput & { userId: string }): Promise<GlucoseReading>;
+  updateByIdForUser(
+    id: string,
+    userId: string,
+    data: ReadingWriteInput,
+  ): Promise<GlucoseReading | null>;
 }
 
 export function buildReadingOrderBy(
@@ -71,5 +87,61 @@ export class PrismaReadingRepository implements ReadingRepository {
     );
 
     return { readings, totalRecords };
+  }
+
+  async countByUserAndDate(userId: string, date: Date): Promise<number> {
+    return prisma.glucoseReading.count({ where: { userId, date } });
+  }
+
+  async findByUserDateAndSlot(
+    userId: string,
+    date: Date,
+    slot: ReadingWriteInput['slot'],
+    excludedId?: string,
+  ): Promise<GlucoseReading | null> {
+    return prisma.glucoseReading.findFirst({
+      where: {
+        userId,
+        date,
+        slot,
+        ...(excludedId ? { NOT: { id: excludedId } } : {}),
+      },
+    });
+  }
+
+  async findByIdForUser(id: string, userId: string): Promise<GlucoseReading | null> {
+    return prisma.glucoseReading.findFirst({ where: { id, userId } });
+  }
+
+  async create(data: ReadingWriteInput & { userId: string }): Promise<GlucoseReading> {
+    try {
+      return await prisma.glucoseReading.create({ data });
+    } catch (error: unknown) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        throw new ConflictError('A reading for this slot already exists today.', 'DUPLICATE_SLOT');
+      }
+      throw error;
+    }
+  }
+
+  async updateByIdForUser(
+    id: string,
+    userId: string,
+    data: ReadingWriteInput,
+  ): Promise<GlucoseReading | null> {
+    try {
+      return await prisma.glucoseReading.update({
+        where: { id, userId },
+        data,
+      });
+    } catch (error: unknown) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
+        return null;
+      }
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        throw new ConflictError('A reading for this slot already exists today.', 'DUPLICATE_SLOT');
+      }
+      throw error;
+    }
   }
 }

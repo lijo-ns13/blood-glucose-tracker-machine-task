@@ -118,8 +118,8 @@ describe('GET readings query validation', () => {
   });
 
   it('validates slots and accepts compatible combined filters', () => {
-    expect(parseQuery({ slot: 'AFTER_BREAKFAST' }).success).toBe(true);
-    expect(parseQuery({ slot: 'NIGHT' }).success).toBe(false);
+    expect(parseQuery({ slot: 'AFTERNOON' }).success).toBe(true);
+    expect(parseQuery({ slot: 'INVALID' }).success).toBe(false);
     expect(
       parseQuery({
         startDate: '2020-12-01',
@@ -130,8 +130,7 @@ describe('GET readings query validation', () => {
       }).success,
     ).toBe(true);
     expect(
-      parseQuery({ month: '12', year: '2020', slot: 'AFTER_LUNCH', page: '1', limit: '20' })
-        .success,
+      parseQuery({ month: '12', year: '2020', slot: 'EVENING', page: '1', limit: '20' }).success,
     ).toBe(true);
   });
 
@@ -208,6 +207,13 @@ describe('reading service pagination', () => {
           totalRecords,
         }),
       ),
+      countByUserAndDate: jest.fn(async () => 0),
+      findByUserDateAndSlot: jest.fn(async () => null),
+      findByIdForUser: jest.fn(async () => null),
+      create: jest.fn(async () => {
+        throw new Error('Not used in pagination tests');
+      }),
+      updateByIdForUser: jest.fn(async () => null),
     };
   }
 

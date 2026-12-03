@@ -1,7 +1,7 @@
 export interface ReadingDto {
   id: string;
   date: string;
-  slot: 'MORNING' | 'AFTER_BREAKFAST' | 'AFTER_LUNCH' | 'AFTER_DINNER';
+  slot: 'MORNING' | 'AFTERNOON' | 'EVENING' | 'NIGHT';
   value: number;
   createdAt: string;
   updatedAt: string;

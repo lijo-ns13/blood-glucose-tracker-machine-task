@@ -74,7 +74,7 @@ export const readingListQuerySchema = z
         endDate: dateSchema.optional(),
         month: monthSchema.optional(),
         year: yearSchema.optional(),
-        slot: z.enum(['MORNING', 'AFTER_BREAKFAST', 'AFTER_LUNCH', 'AFTER_DINNER']).optional(),
+        slot: z.enum(['MORNING', 'AFTERNOON', 'EVENING', 'NIGHT']).optional(),
         sortBy: z.enum(['date']).optional().default('date'),
         sortOrder: z.enum(['asc', 'desc']).optional().default('desc'),
       })

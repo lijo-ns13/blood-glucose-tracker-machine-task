@@ -1,6 +1,6 @@
 # Sweety - Blood Glucose Tracker
 
-Sweety is a production-oriented backend foundation for a blood glucose tracking application. This repository implements PostgreSQL infrastructure, shared application plumbing, authentication, and a paginated, filterable endpoint for retrieving a user's glucose readings. Reading creation and reports are not implemented yet.
+Sweety is a full-stack blood glucose tracker. The backend provides JWT authentication, user-scoped glucose readings, and date-window reports. The Vite/React frontend provides sign-in, a protected dashboard, daily entry and editing, history, and charts.
 
 ## Technology stack
 
@@ -16,8 +16,10 @@ Sweety is a production-oriented backend foundation for a blood glucose tracking 
 - express-rate-limit
 - Pino
 - Vitest
-- Jest (readings query and pagination tests)
+- Jest (reading and report tests)
 - ESLint and Prettier
+- React, Vite, and TypeScript frontend
+- React Testing Library and Vitest frontend tests
 
 ## Architecture
 
@@ -26,7 +28,7 @@ Features use a layered dependency direction:
 `Controller -> Service -> Repository -> Database`
 
 - Controllers handle HTTP requests and responses.
-- Services contain authentication business logic.
+- Services contain authentication, reading, and reporting business logic.
 - Repositories perform Prisma database operations.
 - DTO and mapper files keep API contracts separate from database models.
 - Zod schemas validate external input.
@@ -46,8 +48,8 @@ src/
   common/
   modules/
     auth/
-    readings/       # List endpoint only; no create/update/delete
-    reports/        # Structural placeholder only
+    readings/       # List, create, and update endpoints
+    reports/        # User-scoped day/week/year reports
 tests/
 ```
 
@@ -66,6 +68,17 @@ npm run prisma:generate
 ```
 
 Update `.env` with a local PostgreSQL connection and a JWT secret of at least 32 characters.
+
+Set up the frontend in a second terminal:
+
+```bash
+cd ../frontend
+npm install
+cp .env.example .env
+npm run dev
+```
+
+The frontend defaults to `http://localhost:3000/api/v1`; override this with `VITE_API_BASE_URL` when needed. The backend `CLIENT_URL` must match the frontend origin (default `http://localhost:5173`).
 
 ## PostgreSQL setup
 
@@ -142,7 +155,7 @@ GET /health
 
 ## Database schema
 
-The schema contains a `User` model and a `GlucoseReading` model. A reading belongs to one user and stores its calendar date as a PostgreSQL `DATE`, avoiding timezone shifts in day-based filters. Reading slots are a PostgreSQL enum.
+The schema contains a `User` model and a `GlucoseReading` model. A reading belongs to one user and stores its calendar date as a PostgreSQL `DATE`, avoiding timezone shifts in day-based filters. Reading slots are `MORNING`, `AFTERNOON`, `EVENING`, and `NIGHT`. A database unique constraint allows at most one reading per user, date, and slot.
 
 | Field       | Type     | Constraint                |
 | ----------- | -------- | ------------------------- |
@@ -153,7 +166,7 @@ The schema contains a `User` model and a `GlucoseReading` model. A reading belon
 | `createdAt` | DateTime | Defaults to creation time |
 | `updatedAt` | DateTime | Updated by Prisma         |
 
-Readings are indexed by user and date for owner-scoped listing, with an additional user/slot/date index for slot filters.
+Readings are indexed by user and date for owner-scoped listing, with an additional user/slot/date index for slot filters. Applying the slot migration will stop with an explicit error if existing rows duplicate a user's slot on a date; resolve such duplicates before retrying.
 
 ## Authentication API
 
@@ -230,7 +243,7 @@ Query parameters:
 | `date`                  | —       | One calendar date in `YYYY-MM-DD` format                                                           |
 | `startDate` / `endDate` | —       | Inclusive date range; both are required                                                            |
 | `month` / `year`        | —       | Calendar month and year; both are required; years from 1900 through the current year are supported |
-| `slot`                  | —       | `MORNING`, `AFTER_BREAKFAST`, `AFTER_LUNCH`, or `AFTER_DINNER`                                     |
+| `slot`                  | —       | `MORNING`, `AFTERNOON`, `EVENING`, or `NIGHT`                                                      |
 | `sortBy`                | `date`  | Currently supports `date`                                                                          |
 | `sortOrder`             | `desc`  | `asc` or `desc`; equal dates are ordered by ID for stable pagination                               |
 
@@ -241,11 +254,56 @@ Examples:
 ```text
 GET /api/v1/readings?date=2020-12-03
 GET /api/v1/readings?startDate=2020-12-01&endDate=2020-12-15
-GET /api/v1/readings?month=12&year=2020&slot=AFTER_LUNCH&page=1&limit=20
+GET /api/v1/readings?month=12&year=2020&slot=EVENING&page=1&limit=20
 GET /api/v1/readings?startDate=2020-12-01&endDate=2020-12-15&slot=MORNING&page=1&limit=10
 ```
 
 Successful responses contain `data.readings` and `data.pagination` (`currentPage`, `limit`, `totalRecords`, `totalPages`, `hasNextPage`, and `hasPreviousPage`). Readings are retrieved and counted with the same database-level owner and filter conditions.
+
+### Create a reading
+
+```http
+POST /api/v1/readings
+Authorization: Bearer <accessToken>
+Content-Type: application/json
+
+{
+  "date": "2026-12-03",
+  "slot": "MORNING",
+  "value": 110
+}
+```
+
+Readings can only be recorded for the current UTC calendar date. Values must be whole numbers from 40 to 600 mg/dL. A user can record no more than one reading in each slot and four readings per day. Duplicate slots return `409 DUPLICATE_SLOT`; the daily maximum returns `409 MAX_READINGS_PER_DAY`.
+
+### Update a reading
+
+```http
+PATCH /api/v1/readings/<reading-id>
+Authorization: Bearer <accessToken>
+Content-Type: application/json
+
+{
+  "date": "2026-12-03",
+  "slot": "EVENING",
+  "value": 125
+}
+```
+
+Only the authenticated user's reading from today can be updated. Ownership is included in database lookups and updates; another user's reading is reported as not found.
+
+## Reports API
+
+Reports are scoped to the authenticated user and include readings, date bounds, and summary metrics (`totalReadings`, `averageValue`, `minimumValue`, and `maximumValue`). The `year` period is the current month plus the prior eleven calendar months; `week` is today plus the previous six calendar days. Date bounds use UTC calendar dates and include both endpoints.
+
+```http
+GET /api/v1/reports?period=day
+GET /api/v1/reports?period=week
+GET /api/v1/reports?period=year
+Authorization: Bearer <accessToken>
+```
+
+The selected period is required and must be `day`, `week`, or `year`. The response is available at `data.report`.
 
 ## Error responses
 
@@ -271,11 +329,11 @@ npm run typecheck
 npm run lint
 npm test
 npm run test:watch
-npm run test:readings:watch
+npm run test:readings
 npm run format
 ```
 
-The Vitest suite covers authentication validation and service behavior. The Jest readings suite covers query validation, date and month conditions, owner scoping, combined filters, sorting inputs, empty results, and pagination boundaries.
+The backend Vitest suite covers authentication behavior. The Jest suite covers reading filters, pagination, create/update rules, report periods, and authentication. In `frontend/`, run `npm test`, `npm run test:coverage`, `npm run typecheck`, `npm run lint`, and `npm run build`.
 
 ## Current implementation status
 
@@ -289,13 +347,8 @@ Implemented:
 - Password hashing and JWT utilities
 - Authentication validation and rate limiting
 - User-scoped paginated readings retrieval with date, range, month/year, and slot filters
+- Today-only reading creation and editing with four daily slots and duplicate protections
+- User-scoped day, week, and year reports with summary metrics
+- Protected frontend dashboard, reading history, and glucose trend chart
 - Health endpoint
-- Unit test foundation
-
-Not implemented:
-
-- Reading creation, update, and deletion
-- Glucose validation business rules
-- Daily, monthly, or month-to-date reports
-- Charts
-- Reports module behavior
+- Backend and React Testing Library coverage

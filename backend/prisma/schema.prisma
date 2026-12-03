@@ -21,9 +21,9 @@ model User {
 
 enum ReadingSlot {
   MORNING
-  AFTER_BREAKFAST
-  AFTER_LUNCH
-  AFTER_DINNER
+  AFTERNOON
+  EVENING
+  NIGHT
 
   @@map("reading_slot")
 }
@@ -38,6 +38,7 @@ model GlucoseReading {
   updatedAt DateTime    @updatedAt @map("updated_at")
   user      User        @relation(fields: [userId], references: [id], onDelete: Cascade)
 
+  @@unique([userId, date, slot], map: "glucose_readings_user_id_date_slot_key")
   @@index([userId, date, id])
   @@index([userId, slot, date, id])
   @@map("glucose_readings")

@@ -1,2 +1,1 @@
-// TODO: Add Reports module structure in a future implementation step.
-// Do not add database queries or HTTP endpoints in this phase.
+export { default as reportRoutes } from './routes/report.routes';
