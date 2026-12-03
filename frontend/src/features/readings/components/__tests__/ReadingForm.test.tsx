@@ -258,6 +258,41 @@ describe("ReadingForm edit mode", () => {
 });
 
 describe("ReadingForm API errors", () => {
+  it("maps backend errors for date, slot, and value onto their fields", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn(async () => {
+      throw {
+        response: {
+          data: {
+            success: false,
+            message: "Validation failed",
+            errors: [
+              { field: "date", message: "Backend date validation failed." },
+              { field: "slot", message: "Backend slot validation failed." },
+              { field: "value", message: "Backend value validation failed." },
+            ],
+          },
+        },
+      };
+    });
+    renderForm({ onSubmit });
+    await fillValidForm(user);
+    await user.click(screen.getByRole("button", { name: "Save reading" }));
+
+    expect(
+      await screen.findByText("Backend date validation failed."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Backend slot validation failed."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Backend value validation failed."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Please correct the highlighted fields."),
+    ).toBeInTheDocument();
+  });
+
   it("shows backend field validation errors", async () => {
     const user = userEvent.setup();
     const onSubmit = vi.fn(async () => {

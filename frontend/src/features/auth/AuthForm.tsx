@@ -2,34 +2,137 @@ import { useState, type FormEvent } from "react";
 import { login, register } from "./auth.api";
 import type { AuthResult } from "./types";
 
+type AuthField = "name" | "email" | "password";
+type AuthFieldErrors = Partial<Record<AuthField, string>>;
+
 interface AuthFormProps {
   onAuthenticated: (result: AuthResult) => void;
 }
 
+interface AuthFields {
+  name: string;
+  email: string;
+  password: string;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function validateFields(
+  mode: "login" | "register",
+  fields: AuthFields,
+): AuthFieldErrors {
+  const errors: AuthFieldErrors = {};
+  const email = fields.email.trim();
+
+  if (mode === "register") {
+    const name = fields.name.trim();
+    if (name.length < 2) {
+      errors.name = "Name must be at least 2 characters.";
+    } else if (name.length > 100) {
+      errors.name = "Name must not exceed 100 characters.";
+    }
+  }
+
+  if (!email) {
+    errors.email = "Email is required.";
+  } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    errors.email = "Please provide a valid email address.";
+  }
+
+  if (!fields.password) {
+    errors.password = "Password is required.";
+  } else if (mode === "register" && fields.password.length < 8) {
+    errors.password = "Password must be at least 8 characters.";
+  } else if (fields.password.length > 128) {
+    errors.password =
+      mode === "register"
+        ? "Password must not exceed 128 characters."
+        : "Password is too long.";
+  }
+
+  return errors;
+}
+
+function mapApiFieldErrors(error: unknown): AuthFieldErrors {
+  if (!isRecord(error) || !isRecord(error.response)) {
+    return {};
+  }
+  const data = error.response.data;
+  if (!isRecord(data) || !Array.isArray(data.errors)) {
+    return {};
+  }
+
+  const fieldErrors: AuthFieldErrors = {};
+  for (const issue of data.errors) {
+    if (
+      !isRecord(issue) ||
+      typeof issue.field !== "string" ||
+      typeof issue.message !== "string"
+    ) {
+      continue;
+    }
+
+    const field = issue.field.split(".").pop();
+    if (field === "name" || field === "email" || field === "password") {
+      fieldErrors[field] = issue.message;
+    }
+  }
+  return fieldErrors;
+}
+
 export function AuthForm({ onAuthenticated }: AuthFormProps) {
   const [mode, setMode] = useState<"login" | "register">("login");
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
+  const [fields, setFields] = useState<AuthFields>({
+    name: "",
+    email: "",
+    password: "",
+  });
+  const [fieldErrors, setFieldErrors] = useState<AuthFieldErrors>({});
   const [error, setError] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  function updateField(field: AuthField, value: string) {
+    setFields((current) => ({ ...current, [field]: value }));
+    setFieldErrors((current) => {
+      const next = { ...current };
+      delete next[field];
+      return next;
+    });
+    setError("");
+  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
+    const nextFieldErrors = validateFields(mode, fields);
+    setFieldErrors(nextFieldErrors);
+    if (Object.keys(nextFieldErrors).length > 0) {
+      return;
+    }
+
     setIsSubmitting(true);
 
     try {
       const result =
         mode === "login"
-          ? await login(email, password)
-          : await register(name, email, password);
+          ? await login(fields.email.trim(), fields.password)
+          : await register(
+              fields.name.trim(),
+              fields.email.trim(),
+              fields.password,
+            );
       onAuthenticated(result);
     } catch (requestError: unknown) {
+      const apiFieldErrors = mapApiFieldErrors(requestError);
+      setFieldErrors(apiFieldErrors);
       setError(
-        requestError instanceof Error
-          ? requestError.message
-          : "We could not authenticate you. Please try again.",
+        Object.keys(apiFieldErrors).length > 0
+          ? "Please correct the highlighted fields."
+          : requestError instanceof Error
+            ? requestError.message
+            : "We could not authenticate you. Please try again.",
       );
     } finally {
       setIsSubmitting(false);
@@ -38,6 +141,7 @@ export function AuthForm({ onAuthenticated }: AuthFormProps) {
 
   function changeMode(nextMode: "login" | "register") {
     setMode(nextMode);
+    setFieldErrors({});
     setError("");
   }
 
@@ -66,6 +170,7 @@ export function AuthForm({ onAuthenticated }: AuthFormProps) {
       </div>
       <form
         aria-label={mode === "login" ? "Log in" : "Create account"}
+        noValidate
         onSubmit={handleSubmit}
       >
         {mode === "register" && (
@@ -73,37 +178,66 @@ export function AuthForm({ onAuthenticated }: AuthFormProps) {
             <label htmlFor="auth-name">Name</label>
             <input
               autoComplete="name"
+              aria-describedby={
+                fieldErrors.name ? "auth-name-error" : undefined
+              }
+              aria-invalid={Boolean(fieldErrors.name)}
               id="auth-name"
-              onChange={(event) => setName(event.currentTarget.value)}
-              required
-              value={name}
+              onChange={(event) =>
+                updateField("name", event.currentTarget.value)
+              }
+              value={fields.name}
             />
+            {fieldErrors.name && (
+              <p className="field-error" id="auth-name-error" role="alert">
+                {fieldErrors.name}
+              </p>
+            )}
           </div>
         )}
         <div className="form-field">
           <label htmlFor="auth-email">Email</label>
           <input
             autoComplete="email"
+            aria-describedby={
+              fieldErrors.email ? "auth-email-error" : undefined
+            }
+            aria-invalid={Boolean(fieldErrors.email)}
             id="auth-email"
-            onChange={(event) => setEmail(event.currentTarget.value)}
-            required
+            onChange={(event) =>
+              updateField("email", event.currentTarget.value)
+            }
             type="email"
-            value={email}
+            value={fields.email}
           />
+          {fieldErrors.email && (
+            <p className="field-error" id="auth-email-error" role="alert">
+              {fieldErrors.email}
+            </p>
+          )}
         </div>
         <div className="form-field">
           <label htmlFor="auth-password">Password</label>
           <input
+            aria-describedby={
+              fieldErrors.password ? "auth-password-error" : undefined
+            }
+            aria-invalid={Boolean(fieldErrors.password)}
             autoComplete={
               mode === "login" ? "current-password" : "new-password"
             }
             id="auth-password"
-            minLength={mode === "register" ? 8 : undefined}
-            onChange={(event) => setPassword(event.currentTarget.value)}
-            required
+            onChange={(event) =>
+              updateField("password", event.currentTarget.value)
+            }
             type="password"
-            value={password}
+            value={fields.password}
           />
+          {fieldErrors.password && (
+            <p className="field-error" id="auth-password-error" role="alert">
+              {fieldErrors.password}
+            </p>
+          )}
         </div>
         {error && (
           <p className="form-error" role="alert">
