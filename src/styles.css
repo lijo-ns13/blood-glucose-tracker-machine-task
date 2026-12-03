@@ -1,6 +1,12 @@
 :root {
   font-family:
-    Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    Inter,
+    ui-sans-serif,
+    system-ui,
+    -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    sans-serif;
   color: #23332f;
   background: #f5f7f3;
   font-synthesis: none;
@@ -33,4 +39,73 @@ body {
   font-weight: 700;
   letter-spacing: 0.1em;
   text-transform: uppercase;
+}
+
+form {
+  display: grid;
+  gap: 1.25rem;
+  margin-top: 2rem;
+}
+
+.form-field {
+  display: grid;
+  gap: 0.5rem;
+}
+
+label {
+  font-size: 0.95rem;
+  font-weight: 650;
+}
+
+input,
+select {
+  width: 100%;
+  min-height: 3rem;
+  padding: 0.75rem;
+  border: 1px solid #b8c8bd;
+  border-radius: 0.625rem;
+  color: inherit;
+  background: #fff;
+  font: inherit;
+}
+
+input:focus,
+select:focus {
+  outline: 3px solid rgb(52 123 98 / 20%);
+  border-color: #347b62;
+}
+
+button {
+  min-height: 3rem;
+  border: 0;
+  border-radius: 0.625rem;
+  color: #fff;
+  background: #28664f;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: wait;
+  opacity: 0.7;
+}
+
+.field-error,
+.form-error {
+  margin: 0;
+  color: #a42f2f;
+  font-size: 0.875rem;
+}
+
+.success-message {
+  color: #28664f;
+  font-weight: 600;
+}
+
+@media (max-width: 480px) {
+  .app-shell {
+    margin: 1rem auto;
+    padding: 1.25rem;
+  }
 }
