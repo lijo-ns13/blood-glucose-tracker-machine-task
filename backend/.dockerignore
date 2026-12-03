@@ -1,0 +1,13 @@
+node_modules
+dist
+coverage
+.git
+.env*
+*.log
+.postman
+README.md
+eslint.config.mjs
+prettier.config.mjs
+vitest.config.ts
+jest.config.cjs
+tsconfig.jest.json
