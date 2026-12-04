@@ -25,8 +25,8 @@ export class UnauthorizedError extends AppError {
 }
 
 export class ForbiddenError extends AppError {
-  constructor(message = 'Forbidden') {
-    super(403, message, 'FORBIDDEN');
+  constructor(message = 'Forbidden', code = 'FORBIDDEN') {
+    super(403, message, code);
   }
 }
 
@@ -39,5 +39,11 @@ export class NotFoundError extends AppError {
 export class ConflictError extends AppError {
   constructor(message = 'Resource conflict', code = 'CONFLICT') {
     super(409, message, code);
+  }
+}
+
+export class ServiceUnavailableError extends AppError {
+  constructor(message = 'The service is temporarily unavailable.', code = 'SERVICE_UNAVAILABLE') {
+    super(503, message, code);
   }
 }

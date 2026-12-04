@@ -3,6 +3,7 @@ import { createApp } from './app';
 import { prisma } from './config/database';
 import { env } from './config/env';
 import { logger } from './config/logger';
+import { closeEmailTransporter } from './config/email';
 import { closeRedis, connectRedis } from './config/redis';
 
 const app = createApp();
@@ -16,6 +17,7 @@ async function shutdown(signal: string): Promise<void> {
       process.exitCode = 1;
     }
 
+    closeEmailTransporter();
     const shutdownResults = await Promise.allSettled([prisma.$disconnect(), closeRedis()]);
     for (const result of shutdownResults) {
       if (result.status === 'rejected') {

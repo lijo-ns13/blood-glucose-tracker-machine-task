@@ -36,7 +36,7 @@ export class ReminderService {
   private async sendReminder(userId: string, dateString: string, slot: ReadingSlot): Promise<void> {
     const date = toReadingDate(dateString);
     const user = await this.repository.findUser(userId);
-    if (!user || (await this.repository.hasReading(userId, date, slot))) {
+    if (!user || !user.emailVerified || (await this.repository.hasReading(userId, date, slot))) {
       return;
     }
 

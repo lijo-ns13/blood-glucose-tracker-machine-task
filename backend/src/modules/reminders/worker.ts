@@ -1,5 +1,6 @@
 import { Worker } from 'bullmq';
 import { prisma } from '../../config/database';
+import { closeEmailTransporter, verifyEmailTransporter } from '../../config/email';
 import { logger } from '../../config/logger';
 import { PrismaReminderRepository } from './repositories/reminder.repository';
 import {
@@ -47,6 +48,12 @@ export async function initializeReminderRuntime(
 export async function startReminderWorker(): Promise<{
   close: () => Promise<void>;
 }> {
+  try {
+    await verifyEmailTransporter();
+  } catch (error: unknown) {
+    closeEmailTransporter();
+    throw error;
+  }
   const emailService = new EmailService();
   const queue = createReminderQueue();
   const reminderService = new ReminderService(
@@ -80,10 +87,17 @@ export async function startReminderWorker(): Promise<{
     logger.error({ err: error }, 'Reminder worker error');
   });
 
-  const runtime = await initializeReminderRuntime(queue, worker);
+  let runtime: Awaited<ReturnType<typeof initializeReminderRuntime>>;
+  try {
+    runtime = await initializeReminderRuntime(queue, worker);
+  } catch (error: unknown) {
+    closeEmailTransporter();
+    throw error;
+  }
   return {
     close: async () => {
       const results = await Promise.allSettled([runtime.close(), prisma.$disconnect()]);
+      closeEmailTransporter();
       const failures = results
         .filter((result): result is PromiseRejectedResult => result.status === 'rejected')
         .map((result) => result.reason);

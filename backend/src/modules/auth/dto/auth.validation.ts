@@ -29,5 +29,20 @@ export const loginSchema = z.object({
   }),
 });
 
+export const verifyEmailSchema = z.object({
+  body: z.object({
+    email: emailSchema,
+    otp: z.string().regex(/^\d{6}$/, 'Enter the six-digit verification code.'),
+  }),
+});
+
+export const resendVerificationSchema = z.object({
+  body: z.object({
+    email: emailSchema,
+  }),
+});
+
 export type RegisterInput = z.infer<typeof registerSchema>['body'];
 export type LoginInput = z.infer<typeof loginSchema>['body'];
+export type VerifyEmailInput = z.infer<typeof verifyEmailSchema>['body'];
+export type ResendVerificationInput = z.infer<typeof resendVerificationSchema>['body'];

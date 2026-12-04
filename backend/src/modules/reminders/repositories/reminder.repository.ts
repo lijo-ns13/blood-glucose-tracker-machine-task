@@ -7,14 +7,15 @@ const DELIVERY_LEASE_MILLISECONDS = 2 * 60 * 1000;
 export class PrismaReminderRepository implements ReminderRepository {
   async listUsers(): Promise<ReminderUser[]> {
     return prisma.user.findMany({
-      select: { id: true, name: true, email: true },
+      where: { emailVerified: true },
+      select: { id: true, name: true, email: true, emailVerified: true },
     });
   }
 
   async findUser(userId: string): Promise<ReminderUser | null> {
     return prisma.user.findUnique({
       where: { id: userId },
-      select: { id: true, name: true, email: true },
+      select: { id: true, name: true, email: true, emailVerified: true },
     });
   }
 

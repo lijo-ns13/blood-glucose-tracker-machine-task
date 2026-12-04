@@ -40,7 +40,10 @@ const environmentSchema = z
       .default('21:00'),
     SMTP_HOST: z.string().min(1).default('smtp.gmail.com'),
     SMTP_PORT: z.coerce.number().int().positive().max(65535).default(587),
-    SMTP_SECURE: z.enum(['true', 'false']).transform((value) => value === 'true').default('false'),
+    SMTP_SECURE: z
+      .enum(['true', 'false'])
+      .transform((value) => value === 'true')
+      .default('false'),
     SMTP_USER: z.string().default(''),
     SMTP_PASSWORD: z.string().default(''),
     SMTP_FROM: z.union([z.string().email(), z.literal('')]).default(''),

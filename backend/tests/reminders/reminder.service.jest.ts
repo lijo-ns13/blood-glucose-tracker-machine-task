@@ -15,18 +15,19 @@ const user: ReminderUser = {
   id: 'c0d3a2aa-2189-4c73-b56b-9a4f03991234',
   name: 'Test User',
   email: 'test@example.com',
+  emailVerified: true,
 };
 const date = '2026-12-04';
 const readingDate = new Date(`${date}T00:00:00.000Z`);
 
-function createHarness() {
+function createHarness(currentUser: ReminderUser = user) {
   const readings = new Set<string>();
   const deliveries = new Map<string, 'PROCESSING' | 'SENT' | 'SKIPPED' | 'FAILED'>();
   const key = (userId: string, readingDay: Date, slot: ReadingSlot) =>
     `${userId}:${readingDay.toISOString().slice(0, 10)}:${slot}`;
   const repository: ReminderRepository = {
-    listUsers: jest.fn<ReminderRepository['listUsers']>().mockResolvedValue([user]),
-    findUser: jest.fn<ReminderRepository['findUser']>().mockResolvedValue(user),
+    listUsers: jest.fn<ReminderRepository['listUsers']>().mockResolvedValue([currentUser]),
+    findUser: jest.fn<ReminderRepository['findUser']>().mockResolvedValue(currentUser),
     hasReading: jest
       .fn<ReminderRepository['hasReading']>()
       .mockImplementation(async (userId, readingDay, slot) =>
@@ -106,6 +107,15 @@ describe('glucose reading reminders', () => {
   it('does not send an email when a Morning reading is already recorded', async () => {
     const harness = createHarness();
     harness.readings.add(harness.key(user.id, readingDate, 'MORNING'));
+
+    await harness.service.process(sendJob());
+
+    expect(harness.sendReadingReminder).not.toHaveBeenCalled();
+    expect(harness.repository.claimDelivery).not.toHaveBeenCalled();
+  });
+
+  it('does not send a reminder to an unverified user', async () => {
+    const harness = createHarness({ ...user, emailVerified: false });
 
     await harness.service.process(sendJob());
 

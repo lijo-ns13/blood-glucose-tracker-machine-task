@@ -16,6 +16,7 @@ export interface ReminderUser {
   id: string;
   name: string;
   email: string;
+  emailVerified: boolean;
 }
 
 export interface ReminderEmail {
