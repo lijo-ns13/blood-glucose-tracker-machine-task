@@ -8,14 +8,23 @@ datasource db {
 }
 
 model User {
-  id        String   @id @default(uuid()) @db.Uuid
-  name      String
-  email     String   @unique
-  password  String
-  createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt @map("updated_at")
-  readings  GlucoseReading[]
+  id                                     String             @id @default(uuid()) @db.Uuid
+  name                                   String
+  email                                  String             @unique
+  password                               String
+  emailVerified                          Boolean            @default(true) @map("email_verified")
+  emailVerificationOtpHash               String?            @map("email_verification_otp_hash")
+  emailVerificationOtpExpiresAt          DateTime?          @map("email_verification_otp_expires_at")
+  emailVerificationAttempts              Int                @default(0) @map("email_verification_attempts")
+  emailVerificationLastSentAt            DateTime?          @map("email_verification_last_sent_at")
+  emailVerificationResendCount           Int                @default(0) @map("email_verification_resend_count")
+  emailVerificationResendWindowStartedAt DateTime?          @map("email_verification_resend_window_started_at")
+  createdAt                              DateTime           @default(now()) @map("created_at")
+  updatedAt                              DateTime           @updatedAt @map("updated_at")
+  readings                               GlucoseReading[]
+  reminders                              ReminderDelivery[]
 
+  @@index([emailVerified])
   @@map("users")
 }
 
@@ -30,7 +39,7 @@ enum ReadingSlot {
 
 model GlucoseReading {
   id        String      @id @default(uuid()) @db.Uuid
-  userId    String      @db.Uuid @map("user_id")
+  userId    String      @map("user_id") @db.Uuid
   date      DateTime    @db.Date
   slot      ReadingSlot
   value     Float
@@ -42,4 +51,31 @@ model GlucoseReading {
   @@index([userId, date, id])
   @@index([userId, slot, date, id])
   @@map("glucose_readings")
+}
+
+enum ReminderDeliveryStatus {
+  PENDING
+  PROCESSING
+  SENT
+  SKIPPED
+  FAILED
+
+  @@map("reminder_delivery_status")
+}
+
+model ReminderDelivery {
+  id        String                 @id @default(uuid()) @db.Uuid
+  userId    String                 @map("user_id") @db.Uuid
+  date      DateTime               @db.Date
+  slot      ReadingSlot
+  status    ReminderDeliveryStatus @default(PENDING)
+  lastError String?                @map("last_error")
+  sentAt    DateTime?              @map("sent_at")
+  createdAt DateTime               @default(now()) @map("created_at")
+  updatedAt DateTime               @updatedAt @map("updated_at")
+  user      User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, date, slot], map: "reminder_deliveries_user_id_date_slot_key")
+  @@index([status, updatedAt])
+  @@map("reminder_deliveries")
 }

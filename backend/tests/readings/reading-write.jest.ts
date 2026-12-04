@@ -9,12 +9,20 @@ import { ReadingService } from '../../src/modules/readings/services/reading.serv
 const userId = 'c0d3a2aa-2189-4c73-b56b-9a4f03991234';
 const readingId = '7bd2e191-ae09-4a57-8937-9e90dd429a71';
 
-function todayUtc(): Date {
-  const now = new Date();
-  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+function todayAppDate(): Date {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: process.env.APP_TIMEZONE || 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date());
+  const values = new Map(parts.map(({ type, value }) => [type, value]));
+  return new Date(
+    `${values.get('year')}-${values.get('month')}-${values.get('day')}T00:00:00.000Z`,
+  );
 }
 
-function readingOn(date = todayUtc()): GlucoseReading {
+function readingOn(date = todayAppDate()): GlucoseReading {
   return {
     id: readingId,
     userId,
@@ -26,7 +34,7 @@ function readingOn(date = todayUtc()): GlucoseReading {
   };
 }
 
-function writeInput(date = todayUtc()) {
+function writeInput(date = todayAppDate()) {
   return { date, slot: 'MORNING' as const, value: 110 };
 }
 
@@ -61,7 +69,7 @@ function makeReportCache() {
 
 describe('reading write validation', () => {
   it('accepts valid today reading values and rejects invalid values or dates', () => {
-    const date = todayUtc().toISOString().slice(0, 10);
+    const date = todayAppDate().toISOString().slice(0, 10);
     expect(
       createReadingSchema.safeParse({ body: { date, slot: 'NIGHT', value: 600 } }).success,
     ).toBe(true);
@@ -87,7 +95,7 @@ describe('reading write service', () => {
 
     await service.createTodayReading(userId, writeInput());
 
-    expect(repository.countByUserAndDate).toHaveBeenCalledWith(userId, todayUtc());
+    expect(repository.countByUserAndDate).toHaveBeenCalledWith(userId, todayAppDate());
     expect(repository.create).toHaveBeenCalledWith({ ...writeInput(), userId });
     expect(reportCache.invalidateUserReports).toHaveBeenCalledWith(userId);
 
@@ -115,7 +123,7 @@ describe('reading write service', () => {
     ).rejects.toMatchObject({ code: 'DUPLICATE_SLOT' });
     expect(reportCache.invalidateUserReports).not.toHaveBeenCalled();
 
-    const yesterday = todayUtc();
+    const yesterday = todayAppDate();
     yesterday.setUTCDate(yesterday.getUTCDate() - 1);
     await expect(
       new ReadingService(makeRepository(), makeReportCache()).createTodayReading(
@@ -137,7 +145,7 @@ describe('reading write service', () => {
     expect(repository.findByIdForUser).toHaveBeenCalledWith(readingId, userId);
     expect(repository.findByUserDateAndSlot).toHaveBeenCalledWith(
       userId,
-      todayUtc(),
+      todayAppDate(),
       'EVENING',
       readingId,
     );
@@ -161,7 +169,7 @@ describe('reading write service', () => {
   });
 
   it('rejects updates to historical readings and conflicts with a slot used by another reading', async () => {
-    const yesterday = todayUtc();
+    const yesterday = todayAppDate();
     yesterday.setUTCDate(yesterday.getUTCDate() - 1);
     const historical = makeRepository({
       findByIdForUser: jest

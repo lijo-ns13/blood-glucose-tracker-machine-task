@@ -16,10 +16,61 @@ function successResponse(data: unknown): Response {
 
 afterEach(() => {
   localStorage.clear();
+  sessionStorage.clear();
+  window.history.replaceState(null, "", window.location.pathname);
   vi.unstubAllGlobals();
 });
 
 describe("authenticated app", () => {
+  it("sends new registrations to email verification without creating a session", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).endsWith("/auth/register")) {
+        return successResponse({
+          user,
+          expiresInMinutes: 5,
+          resendCooldownSeconds: 60,
+        });
+      }
+      throw new Error(`Unexpected API request: ${String(input)}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const userEventInstance = userEvent.setup();
+    render(<App />);
+
+    await userEventInstance.click(
+      screen.getByRole("button", { name: "Create account" }),
+    );
+    const registrationForm = screen.getByRole("form", {
+      name: "Create account",
+    });
+    await userEventInstance.type(
+      within(registrationForm).getByLabelText("Name"),
+      "Test User",
+    );
+    await userEventInstance.type(
+      within(registrationForm).getByRole("textbox", { name: "Email" }),
+      user.email,
+    );
+    await userEventInstance.type(
+      within(registrationForm).getByLabelText("Password"),
+      "StrongPassword123",
+    );
+    await userEventInstance.type(
+      within(registrationForm).getByLabelText("Confirm password"),
+      "StrongPassword123",
+    );
+    await userEventInstance.click(
+      within(registrationForm).getByRole("button", { name: "Create account" }),
+    );
+
+    expect(
+      await screen.findByRole("heading", { name: "Verify your email" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText(user.email)).toBeInTheDocument();
+    expect(localStorage.getItem("sweety.accessToken")).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps the dashboard protected until login and then loads readings and reports", async () => {
     const requestHeaders: Headers[] = [];
     const fetchMock = vi.fn(

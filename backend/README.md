@@ -15,6 +15,7 @@ Sweety is a full-stack blood glucose tracker. The backend provides JWT authentic
 - Helmet and CORS
 - express-rate-limit
 - Pino
+- BullMQ and Nodemailer
 - Vitest
 - Jest (reading and report tests)
 - ESLint and Prettier
@@ -88,8 +89,8 @@ REDIS_URL=redis://localhost:6379
 ```
 
 The API starts Redis connections in the background and closes them during graceful shutdown.
-Redis is an optimization: if it is unavailable, reports are calculated from PostgreSQL and
-reading changes still succeed.
+Redis backs both the optional report cache and the reminder queue. The report cache falls back
+to PostgreSQL when Redis is unavailable; the reminder worker requires Redis.
 
 Set up the frontend in a second terminal:
 
@@ -142,16 +143,24 @@ npm run prisma:studio
 
 ## Environment variables
 
-| Variable             | Description                                  |
-| -------------------- | -------------------------------------------- |
-| `NODE_ENV`           | `development`, `test`, or `production`       |
-| `PORT`               | HTTP server port                             |
-| `DATABASE_URL`       | PostgreSQL connection string                 |
-| `REDIS_URL`          | Redis connection URL (defaults to localhost) |
-| `JWT_SECRET`         | Secret used to sign and verify access tokens |
-| `JWT_EXPIRES_IN`     | JWT lifetime, for example `1h` or `7d`       |
-| `BCRYPT_SALT_ROUNDS` | bcrypt work factor from 4 through 15         |
-| `CLIENT_URL`         | Allowed CORS origin                          |
+| Variable                                                                                                            | Description                                             |
+| ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| `NODE_ENV`                                                                                                          | `development`, `test`, or `production`                  |
+| `PORT`                                                                                                              | HTTP server port                                        |
+| `DATABASE_URL`                                                                                                      | PostgreSQL connection string                            |
+| `REDIS_URL`                                                                                                         | Redis connection URL (defaults to localhost)            |
+| `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD`                                                                        | BullMQ Redis connection                                 |
+| `APP_TIMEZONE`                                                                                                      | IANA timezone for reminders; defaults to `Asia/Kolkata` |
+| `REMINDER_MORNING_TIME`, `REMINDER_AFTER_BREAKFAST_TIME`, `REMINDER_AFTER_LUNCH_TIME`, `REMINDER_AFTER_DINNER_TIME` | Local reminder times in `HH:mm`                         |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`                                  | SMTP transport for verification and reminder email      |
+| `OTP_EXPIRY_MINUTES`                                                                                                | Verification-code lifetime (default `5`)                |
+| `OTP_RESEND_COOLDOWN_SECONDS`                                                                                       | Per-account resend cooldown (default `60`)              |
+| `OTP_MAX_ATTEMPTS`                                                                                                  | Incorrect OTP attempts per code (default `5`)           |
+| `OTP_MAX_RESENDS_PER_HOUR`                                                                                          | Resends allowed per account per hour (default `5`)      |
+| `JWT_SECRET`                                                                                                        | Secret used to sign and verify access tokens            |
+| `JWT_EXPIRES_IN`                                                                                                    | JWT lifetime, for example `1h` or `7d`                  |
+| `BCRYPT_SALT_ROUNDS`                                                                                                | bcrypt work factor from 4 through 15                    |
+| `CLIENT_URL`                                                                                                        | Allowed CORS origin                                     |
 
 Environment variables are validated at startup.
 
@@ -170,6 +179,18 @@ npm run build
 npm start
 ```
 
+Run the reminder scheduler and worker as a separate process after configuring SMTP and starting
+Redis:
+
+```bash
+npm run reminders:worker
+```
+
+The worker registers timezone-aware recurring jobs for each slot, checks PostgreSQL before
+sending, and records delivery state under a unique user/date/slot constraint. SMTP failures are
+retried by BullMQ with exponential backoff. Schedule defaults are 10:00 (Morning), 11:00 (After
+breakfast), 15:00 (After lunch), and 21:00 (After dinner), in `APP_TIMEZONE`.
+
 Health check:
 
 ```text
@@ -178,16 +199,17 @@ GET /health
 
 ## Database schema
 
-The schema contains a `User` model and a `GlucoseReading` model. A reading belongs to one user and stores its calendar date as a PostgreSQL `DATE`, avoiding timezone shifts in day-based filters. Reading slots are `MORNING`, `AFTERNOON`, `EVENING`, and `NIGHT`. A database unique constraint allows at most one reading per user, date, and slot.
+The schema contains a `User` model and a `GlucoseReading` model. A reading belongs to one user and stores its calendar date as a PostgreSQL `DATE`, avoiding timezone shifts in day-based filters. Reading slots are `MORNING`, `AFTERNOON`, `EVENING`, and `NIGHT`. A database unique constraint allows at most one reading per user, date, and slot. The email-verification migration preserves existing accounts by marking them verified; new registrations are explicitly unverified.
 
-| Field       | Type     | Constraint                |
-| ----------- | -------- | ------------------------- |
-| `id`        | UUID     | Primary key               |
-| `name`      | String   | Required                  |
-| `email`     | String   | Unique and required       |
-| `password`  | String   | bcrypt hash               |
-| `createdAt` | DateTime | Defaults to creation time |
-| `updatedAt` | DateTime | Updated by Prisma         |
+| Field           | Type     | Constraint                                               |
+| --------------- | -------- | -------------------------------------------------------- |
+| `id`            | UUID     | Primary key                                              |
+| `name`          | String   | Required                                                 |
+| `email`         | String   | Unique and required                                      |
+| `password`      | String   | bcrypt hash                                              |
+| `emailVerified` | Boolean  | Existing accounts verified; new registrations unverified |
+| `createdAt`     | DateTime | Defaults to creation time                                |
+| `updatedAt`     | DateTime | Updated by Prisma                                        |
 
 Readings are indexed by user and date for owner-scoped listing, with an additional user/slot/date index for slot filters. Applying the slot migration will stop with an explicit error if existing rows duplicate a user's slot on a date; resolve such duplicates before retrying.
 
@@ -208,22 +230,45 @@ Content-Type: application/json
 }
 ```
 
-Success response:
+Registration creates an unverified account, sends a verification email, and does not issue an
+access token. The success response includes the safe user and configurable code-expiry and resend
+cooldown values:
 
 ```json
 {
   "success": true,
-  "message": "User registered successfully",
+  "message": "Verification code sent. Please check your email.",
   "data": {
     "user": {
       "id": "uuid",
       "name": "Demo User",
       "email": "demo@example.com"
     },
-    "accessToken": "jwt"
+    "expiresInMinutes": 5,
+    "resendCooldownSeconds": 60
   }
 }
 ```
+
+Verify the email with the six-digit code:
+
+```http
+POST /api/v1/auth/verify-email
+Content-Type: application/json
+
+{
+  "email": "demo@example.com",
+  "otp": "123456"
+}
+```
+
+After verification, sign in with `POST /api/v1/auth/login` to receive an access token. A valid
+password for an unverified account returns `403 EMAIL_NOT_VERIFIED`. Request a replacement code
+with `POST /api/v1/auth/resend-verification` and `{"email":"demo@example.com"}`. Resend responses
+are generic to avoid account enumeration. OTPs are HMAC-hashed at rest and protected by database
+attempt, cooldown, and hourly resend limits, as well as IP rate limiting. Registration email
+failures trigger cleanup of the unverified account; if cleanup cannot complete, the resend flow
+can recover the account.
 
 ### Login
 
@@ -297,7 +342,7 @@ Content-Type: application/json
 }
 ```
 
-Readings can only be recorded for the current UTC calendar date. Values must be whole numbers from 40 to 600 mg/dL. A user can record no more than one reading in each slot and four readings per day. Duplicate slots return `409 DUPLICATE_SLOT`; the daily maximum returns `409 MAX_READINGS_PER_DAY`.
+Readings can only be recorded for the current `APP_TIMEZONE` calendar date. Values must be whole numbers from 40 to 600 mg/dL. A user can record no more than one reading in each slot and four readings per day. Duplicate slots return `409 DUPLICATE_SLOT`; the daily maximum returns `409 MAX_READINGS_PER_DAY`.
 
 ### Update a reading
 
@@ -369,12 +414,16 @@ npm run lint
 npm test
 npm run test:watch
 npm run test:readings
+npm run test:readings -- --runTestsByPath tests/auth/email-verification.jest.ts
+npm run test:readings -- --runTestsByPath tests/reminders/reminder.service.jest.ts tests/reminders/reminder.scheduler.jest.ts tests/reminders/reminder.worker.jest.ts
 npm run format
 ```
 
-The backend Vitest suite covers authentication behavior. The Jest suite covers reading filters,
-pagination, create/update/delete rules, report periods, report caching, invalidation, and Redis
-failure fallback. These tests mock Redis and do not require a Redis server. In `frontend/`, run
+The backend Vitest suite covers authentication behavior. The Jest suite covers email verification,
+reading filters, pagination, create/update/delete rules, report periods, report caching,
+invalidation, and Redis failure fallback. These tests mock Redis and do not require a Redis server.
+Reminder and verification tests mock persistence and email delivery and need no Redis or SMTP
+server. In `frontend/`, run
 `npm test`, `npm run test:coverage`, `npm run typecheck`, `npm run lint`, and `npm run build`.
 
 ## Current implementation status
@@ -385,6 +434,7 @@ Implemented:
 - Prisma/PostgreSQL user schema
 - Environment validation
 - Centralized errors and middleware
+- Email OTP verification, bounded resend/attempt controls, and verified-only login
 - Complete authentication module
 - Password hashing and JWT utilities
 - Authentication validation and rate limiting

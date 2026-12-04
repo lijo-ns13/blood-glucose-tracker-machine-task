@@ -14,6 +14,7 @@
     "test": "vitest run",
     "test:readings": "jest --config jest.config.cjs",
     "test:watch": "vitest",
+    "reminders:worker": "tsx src/modules/reminders/worker-main.ts",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
     "prisma:seed": "prisma db seed",
@@ -25,6 +26,7 @@
   "dependencies": {
     "@prisma/client": "^6.19.0",
     "bcrypt": "^6.0.0",
+    "bullmq": "^6.7.12",
     "cors": "^2.8.5",
     "dotenv": "^17.2.3",
     "express": "^4.21.2",
@@ -32,6 +34,7 @@
     "helmet": "^8.1.0",
     "ioredis": "^6.1.1",
     "jsonwebtoken": "^9.0.2",
+    "nodemailer": "^10.6.3",
     "pino": "^10.1.0",
     "pino-http": "^10.5.0",
     "zod": "^3.25.76"
@@ -44,6 +47,7 @@
     "@types/jest": "^29.5.14",
     "@types/jsonwebtoken": "^9.0.10",
     "@types/node": "^24.10.1",
+    "@types/nodemailer": "^8.0.2",
     "@types/supertest": "^6.0.3",
     "@typescript-eslint/eslint-plugin": "^8.48.0",
     "@typescript-eslint/parser": "^8.48.0",
