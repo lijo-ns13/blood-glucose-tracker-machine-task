@@ -38,11 +38,16 @@ const environmentSchema = z
       .string()
       .regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/)
       .default('21:00'),
-    SMTP_HOST: z.string().default(''),
+    SMTP_HOST: z.string().min(1).default('smtp.gmail.com'),
     SMTP_PORT: z.coerce.number().int().positive().max(65535).default(587),
+    SMTP_SECURE: z.enum(['true', 'false']).transform((value) => value === 'true').default('false'),
     SMTP_USER: z.string().default(''),
     SMTP_PASSWORD: z.string().default(''),
     SMTP_FROM: z.union([z.string().email(), z.literal('')]).default(''),
+    OTP_EXPIRY_MINUTES: z.coerce.number().int().positive().max(60).default(5),
+    OTP_RESEND_COOLDOWN_SECONDS: z.coerce.number().int().positive().max(3600).default(60),
+    OTP_MAX_ATTEMPTS: z.coerce.number().int().positive().max(20).default(5),
+    OTP_MAX_RESENDS_PER_HOUR: z.coerce.number().int().positive().max(20).default(5),
     JWT_SECRET: z.string().min(32, 'JWT_SECRET must be at least 32 characters'),
     JWT_EXPIRES_IN: z.string().min(1).default('1h'),
     BCRYPT_SALT_ROUNDS: z.coerce.number().int().min(4).max(15).default(12),
@@ -50,7 +55,6 @@ const environmentSchema = z
   })
   .superRefine((configuration, context) => {
     const smtpValues = [
-      configuration.SMTP_HOST,
       configuration.SMTP_USER,
       configuration.SMTP_PASSWORD,
       configuration.SMTP_FROM,
@@ -60,8 +64,8 @@ const environmentSchema = z
     if (configuredValues !== 0 && configuredValues !== smtpValues.length) {
       context.addIssue({
         code: z.ZodIssueCode.custom,
-        path: ['SMTP_HOST'],
-        message: 'SMTP_HOST, SMTP_USER, SMTP_PASSWORD, and SMTP_FROM must be configured together',
+        path: ['SMTP_USER'],
+        message: 'SMTP_USER, SMTP_PASSWORD, and SMTP_FROM must be configured together',
       });
     }
   });
