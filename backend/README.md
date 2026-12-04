@@ -15,6 +15,7 @@ Sweety is a full-stack blood glucose tracker. The backend provides JWT authentic
 - Helmet and CORS
 - express-rate-limit
 - Pino
+- BullMQ and Nodemailer
 - Vitest
 - Jest (reading and report tests)
 - ESLint and Prettier
@@ -88,8 +89,8 @@ REDIS_URL=redis://localhost:6379
 ```
 
 The API starts Redis connections in the background and closes them during graceful shutdown.
-Redis is an optimization: if it is unavailable, reports are calculated from PostgreSQL and
-reading changes still succeed.
+Redis backs both the optional report cache and the reminder queue. The report cache falls back
+to PostgreSQL when Redis is unavailable; the reminder worker requires Redis.
 
 Set up the frontend in a second terminal:
 
@@ -148,6 +149,10 @@ npm run prisma:studio
 | `PORT`               | HTTP server port                             |
 | `DATABASE_URL`       | PostgreSQL connection string                 |
 | `REDIS_URL`          | Redis connection URL (defaults to localhost) |
+| `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD` | BullMQ Redis connection |
+| `APP_TIMEZONE` | IANA timezone for reminders; defaults to `Asia/Kolkata` |
+| `REMINDER_MORNING_TIME`, `REMINDER_AFTER_BREAKFAST_TIME`, `REMINDER_AFTER_LUNCH_TIME`, `REMINDER_AFTER_DINNER_TIME` | Local reminder times in `HH:mm` |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` | Configure all five to enable reminder delivery |
 | `JWT_SECRET`         | Secret used to sign and verify access tokens |
 | `JWT_EXPIRES_IN`     | JWT lifetime, for example `1h` or `7d`       |
 | `BCRYPT_SALT_ROUNDS` | bcrypt work factor from 4 through 15         |
@@ -169,6 +174,18 @@ Production build and start:
 npm run build
 npm start
 ```
+
+Run the reminder scheduler and worker as a separate process after configuring SMTP and starting
+Redis:
+
+```bash
+npm run reminders:worker
+```
+
+The worker registers timezone-aware recurring jobs for each slot, checks PostgreSQL before
+sending, and records delivery state under a unique user/date/slot constraint. SMTP failures are
+retried by BullMQ with exponential backoff. Schedule defaults are 10:00 (Morning), 11:00 (After
+breakfast), 15:00 (After lunch), and 21:00 (After dinner), in `APP_TIMEZONE`.
 
 Health check:
 
@@ -297,7 +314,7 @@ Content-Type: application/json
 }
 ```
 
-Readings can only be recorded for the current UTC calendar date. Values must be whole numbers from 40 to 600 mg/dL. A user can record no more than one reading in each slot and four readings per day. Duplicate slots return `409 DUPLICATE_SLOT`; the daily maximum returns `409 MAX_READINGS_PER_DAY`.
+Readings can only be recorded for the current `APP_TIMEZONE` calendar date. Values must be whole numbers from 40 to 600 mg/dL. A user can record no more than one reading in each slot and four readings per day. Duplicate slots return `409 DUPLICATE_SLOT`; the daily maximum returns `409 MAX_READINGS_PER_DAY`.
 
 ### Update a reading
 
@@ -369,12 +386,14 @@ npm run lint
 npm test
 npm run test:watch
 npm run test:readings
+npm run test:readings -- --runTestsByPath tests/reminders/reminder.service.jest.ts tests/reminders/reminder.scheduler.jest.ts tests/reminders/reminder.worker.jest.ts
 npm run format
 ```
 
 The backend Vitest suite covers authentication behavior. The Jest suite covers reading filters,
 pagination, create/update/delete rules, report periods, report caching, invalidation, and Redis
-failure fallback. These tests mock Redis and do not require a Redis server. In `frontend/`, run
+failure fallback. These tests mock Redis and do not require a Redis server. Reminder tests mock
+persistence and email delivery and need no Redis or SMTP server. In `frontend/`, run
 `npm test`, `npm run test:coverage`, `npm run typecheck`, `npm run lint`, and `npm run build`.
 
 ## Current implementation status

@@ -5,6 +5,7 @@ import type { ReadingListQuery } from '../dto/reading.validation';
 import type { ReadingWriteInput } from '../dto/reading-write.validation';
 import type { ReadingRepository } from '../repositories/reading.repository';
 import type { ReportCacheInvalidator } from '../../reports/services/report-cache.service';
+import { getDateInTimezone } from '../../../config/timezone';
 
 export class ReadingService {
   constructor(
@@ -109,7 +110,7 @@ export class ReadingService {
   }
 
   private assertToday(date: Date): void {
-    if (date.toISOString().slice(0, 10) !== new Date().toISOString().slice(0, 10)) {
+    if (date.toISOString().slice(0, 10) !== getDateInTimezone(new Date())) {
       throw new ForbiddenError("Only today's readings can be created or edited.");
     }
   }

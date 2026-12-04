@@ -12,6 +12,7 @@ Sweety is a full-stack web application for recording daily blood glucose reading
 - Browse paginated reading history and filter the API by date, date range, month/year, or slot.
 - Explore an interactive glucose chart with daily, Monday-based weekly, monthly, and custom date-range views, period comparisons, and daily summaries.
 - Validate API inputs with Zod and enforce one reading per user/date/slot in the database.
+- Send timezone-aware BullMQ email reminders when a daily reading slot is still empty.
 
 ## Technology
 
@@ -21,7 +22,8 @@ Sweety is a full-stack web application for recording daily blood glucose reading
 | Frontend testing | Vitest, React Testing Library, `user-event`, Jest DOM, jsdom |
 | Backend          | Node.js, Express, TypeScript, Zod                            |
 | Data             | PostgreSQL, Prisma ORM                                       |
-| Cache            | Redis (report cache with PostgreSQL fallback)                |
+| Cache and jobs   | Redis (report cache and BullMQ reminder queue)                |
+| Email            | Nodemailer (scheduled reading reminders)                     |
 | Authentication   | JWT bearer tokens, bcrypt                                    |
 | Backend quality  | Vitest, Jest, ESLint, TypeScript                             |
 
@@ -66,10 +68,8 @@ DTOs and mappers keep API responses separate from database models. Reading queri
 
 ### Run the backend with Docker Compose
 
-The Compose stack runs the backend API, PostgreSQL, and Redis as separate containers. The API
-image uses a multi-stage build; PostgreSQL and Redis data are stored in named volumes. This
-repository has no BullMQ package or worker implementation, so the stack does not invent a
-background worker.
+The Compose stack runs the backend API, PostgreSQL, Redis, and a separate reminder worker.
+PostgreSQL and Redis data are stored in named volumes.
 
 Copy the Docker-specific example file without changing your existing `backend/.env`:
 
@@ -89,6 +89,10 @@ Docker environment variables:
 | `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | Initialize the PostgreSQL container |
 | `DATABASE_URL` | Backend connection string; use hostname `postgres` |
 | `REDIS_URL` | Backend Redis URL; use hostname `redis` |
+| `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD` | BullMQ Redis connection |
+| `APP_TIMEZONE` | Reminder timezone; defaults to `Asia/Kolkata` |
+| `REMINDER_MORNING_TIME`, `REMINDER_AFTER_BREAKFAST_TIME`, `REMINDER_AFTER_LUNCH_TIME`, `REMINDER_AFTER_DINNER_TIME` | Local reminder times in `HH:mm` |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` | SMTP settings; all five are required by the worker |
 | `NODE_ENV`, `PORT` | Backend runtime mode and container port |
 | `JWT_SECRET`, `JWT_EXPIRES_IN`, `BCRYPT_SALT_ROUNDS` | Authentication and password hashing |
 | `CLIENT_URL` | Allowed browser origin for CORS |
@@ -116,6 +120,8 @@ API image intentionally contains only production dependencies, so migrations are
 the API startup or through `docker compose exec backend`. The migration command uses
 `prisma migrate deploy`, never `prisma migrate dev`.
 
+Set the SMTP variables in `.env.docker` before starting the reminder worker. If Redis password
+authentication is enabled, keep `REDIS_URL` aligned with `REDIS_PASSWORD` for the report cache.
 Useful operations:
 
 ```powershell
@@ -138,8 +144,19 @@ named volumes; `docker compose down -v` deletes the database and Redis data.
 To run only the API and its required dependencies, start PostgreSQL and Redis, run the migration
 command above, then use `up -d backend`. After backend source changes, run `docker compose
 --env-file .env.docker build backend` and `docker compose --env-file .env.docker up -d backend`.
-The project currently has no Nodemailer configuration, so the Docker environment does not add
-unused SMTP settings.
+The `reminder-worker` service registers recurring jobs and consumes reminder jobs. To run it
+outside Compose, configure SMTP in `backend\.env`, start Redis and PostgreSQL, then start it in a
+separate terminal:
+
+```powershell
+Set-Location .\backend
+npm run reminders:worker
+```
+
+Default reminders are 10:00 Morning (fasting), 11:00 After breakfast, 15:00 After lunch, and
+21:00 After dinner, in `APP_TIMEZONE`. The worker checks PostgreSQL immediately before delivery.
+A unique database record per user/date/slot and deterministic queue IDs prevent repeat delivery
+across worker instances and restarts. Failed email jobs retry with exponential backoff.
 
 ### 1. Configure PostgreSQL
 
@@ -162,6 +179,10 @@ Edit `backend\.env` and set `DATABASE_URL` to your PostgreSQL connection string.
 | `PORT`               | API port                     | `3000`                   |
 | `DATABASE_URL`       | PostgreSQL connection        | Local `sweety` database  |
 | `REDIS_URL`          | Optional report cache        | `redis://localhost:6379` |
+| `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD` | BullMQ Redis connection | `localhost:6379` |
+| `APP_TIMEZONE`       | Reminder timezone            | `Asia/Kolkata` |
+| `REMINDER_MORNING_TIME`, `REMINDER_AFTER_BREAKFAST_TIME`, `REMINDER_AFTER_LUNCH_TIME`, `REMINDER_AFTER_DINNER_TIME` | Local reminder times | `10:00`, `11:00`, `15:00`, `21:00` |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` | SMTP settings (configure all for worker) | — |
 | `JWT_SECRET`         | Token signing secret         | Replace before use       |
 | `JWT_EXPIRES_IN`     | Access-token lifetime        | `1h`                     |
 | `BCRYPT_SALT_ROUNDS` | Password hashing work factor | `12`                     |
@@ -173,6 +194,12 @@ Generate Prisma Client, apply the migrations, then start the API:
 npm run prisma:generate
 npm run prisma:migrate
 npm run dev
+```
+
+Run reminder tests without Redis or SMTP:
+
+```powershell
+npm run test:readings -- --runTestsByPath tests/reminders/reminder.service.jest.ts tests/reminders/reminder.scheduler.jest.ts tests/reminders/reminder.worker.jest.ts
 ```
 
 The backend listens on `http://localhost:3000` by default. Check it with:
@@ -224,7 +251,7 @@ Registration and login return a `user` object and `accessToken` in the standard 
 | `POST`  | `/readings`     | Create a reading for today                                 |
 | `PATCH` | `/readings/:id` | Update one of the authenticated user's readings from today |
 
-Create a reading (replace the date with today's UTC date):
+Create a reading (replace the date with today's `APP_TIMEZONE` calendar date):
 
 ```http
 POST /api/v1/readings
@@ -254,7 +281,7 @@ Content-Type: application/json
 }
 ```
 
-The request date must still be today's UTC calendar date. A reading owned by another user is returned as not found.
+The request date must still be today's `APP_TIMEZONE` calendar date. A reading owned by another user is returned as not found.
 
 #### List filters and pagination
 
@@ -336,7 +363,7 @@ Errors use a consistent JSON envelope. Validation errors include field-level det
 
 ## Latest verification
 
-- Backend: 9 Vitest tests and 45 Jest tests passed.
+- Backend: 9 Vitest tests and 56 Jest tests passed.
 - Frontend: 40 Vitest/React Testing Library tests passed (including analytics).
 - Reading-form coverage: **95.69% statements**, **92.63% branches**, **100% functions**, and **95.55% lines**.
 - Backend and frontend typechecks, linters, production builds, and Prisma schema validation passed.
