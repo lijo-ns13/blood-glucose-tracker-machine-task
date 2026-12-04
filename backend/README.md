@@ -266,8 +266,9 @@ After verification, sign in with `POST /api/v1/auth/login` to receive an access 
 password for an unverified account returns `403 EMAIL_NOT_VERIFIED`. Request a replacement code
 with `POST /api/v1/auth/resend-verification` and `{"email":"demo@example.com"}`. Resend responses
 are generic to avoid account enumeration. OTPs are HMAC-hashed at rest and protected by database
-attempt, cooldown, and hourly resend limits, as well as IP rate limiting. If registration email
-delivery fails, the new unverified account is removed so the user can retry registration.
+attempt, cooldown, and hourly resend limits, as well as IP rate limiting. Registration email
+failures trigger cleanup of the unverified account; if cleanup cannot complete, the resend flow
+can recover the account.
 
 ### Login
 

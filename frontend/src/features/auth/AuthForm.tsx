@@ -1,18 +1,28 @@
 import { useState, type FormEvent } from "react";
+import { ApiRequestError } from "../../api/client";
 import { login, register } from "./auth.api";
-import type { AuthResult } from "./types";
+import type { AuthResult, VerificationDelivery } from "./types";
 
-type AuthField = "name" | "email" | "password";
+type AuthField = "name" | "email" | "password" | "confirmPassword";
 type AuthFieldErrors = Partial<Record<AuthField, string>>;
 
 interface AuthFormProps {
   onAuthenticated: (result: AuthResult) => void;
+  onRegistrationComplete: (
+    email: string,
+    delivery: VerificationDelivery,
+  ) => void;
+  onVerificationRequested: (email: string) => void;
+  initialEmail?: string;
+  initialMode?: "login" | "register";
+  notice?: string;
 }
 
 interface AuthFields {
   name: string;
   email: string;
   password: string;
+  confirmPassword: string;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -52,6 +62,14 @@ function validateFields(
         : "Password is too long.";
   }
 
+  if (mode === "register") {
+    if (!fields.confirmPassword) {
+      errors.confirmPassword = "Please confirm your password.";
+    } else if (fields.confirmPassword !== fields.password) {
+      errors.confirmPassword = "Passwords do not match.";
+    }
+  }
+
   return errors;
 }
 
@@ -75,19 +93,32 @@ function mapApiFieldErrors(error: unknown): AuthFieldErrors {
     }
 
     const field = issue.field.split(".").pop();
-    if (field === "name" || field === "email" || field === "password") {
+    if (
+      field === "name" ||
+      field === "email" ||
+      field === "password" ||
+      field === "confirmPassword"
+    ) {
       fieldErrors[field] = issue.message;
     }
   }
   return fieldErrors;
 }
 
-export function AuthForm({ onAuthenticated }: AuthFormProps) {
-  const [mode, setMode] = useState<"login" | "register">("login");
+export function AuthForm({
+  onAuthenticated,
+  onRegistrationComplete,
+  onVerificationRequested,
+  initialEmail = "",
+  initialMode = "login",
+  notice,
+}: AuthFormProps) {
+  const [mode, setMode] = useState<"login" | "register">(initialMode);
   const [fields, setFields] = useState<AuthFields>({
     name: "",
-    email: "",
+    email: initialEmail,
     password: "",
+    confirmPassword: "",
   });
   const [fieldErrors, setFieldErrors] = useState<AuthFieldErrors>({});
   const [error, setError] = useState("");
@@ -115,16 +146,26 @@ export function AuthForm({ onAuthenticated }: AuthFormProps) {
     setIsSubmitting(true);
 
     try {
-      const result =
-        mode === "login"
-          ? await login(fields.email.trim(), fields.password)
-          : await register(
-              fields.name.trim(),
-              fields.email.trim(),
-              fields.password,
-            );
-      onAuthenticated(result);
+      if (mode === "login") {
+        const result = await login(fields.email.trim(), fields.password);
+        onAuthenticated(result);
+      } else {
+        const result = await register(
+          fields.name.trim(),
+          fields.email.trim(),
+          fields.password,
+        );
+        onRegistrationComplete(fields.email.trim(), result);
+      }
     } catch (requestError: unknown) {
+      if (
+        mode === "login" &&
+        requestError instanceof ApiRequestError &&
+        requestError.code === "EMAIL_NOT_VERIFIED"
+      ) {
+        onVerificationRequested(fields.email.trim());
+        return;
+      }
       const apiFieldErrors = mapApiFieldErrors(requestError);
       setFieldErrors(apiFieldErrors);
       setError(
@@ -150,6 +191,11 @@ export function AuthForm({ onAuthenticated }: AuthFormProps) {
       <p className="eyebrow">Sweety</p>
       <h1>Blood glucose tracker</h1>
       <p>Sign in to record readings and review your glucose trends.</p>
+      {notice && (
+        <p className="success-message" role="status">
+          {notice}
+        </p>
+      )}
       <div className="auth-tabs" aria-label="Account options">
         <button
           aria-pressed={mode === "login"}
@@ -239,6 +285,35 @@ export function AuthForm({ onAuthenticated }: AuthFormProps) {
             </p>
           )}
         </div>
+        {mode === "register" && (
+          <div className="form-field">
+            <label htmlFor="auth-confirm-password">Confirm password</label>
+            <input
+              aria-describedby={
+                fieldErrors.confirmPassword
+                  ? "auth-confirm-password-error"
+                  : undefined
+              }
+              aria-invalid={Boolean(fieldErrors.confirmPassword)}
+              autoComplete="new-password"
+              id="auth-confirm-password"
+              onChange={(event) =>
+                updateField("confirmPassword", event.currentTarget.value)
+              }
+              type="password"
+              value={fields.confirmPassword}
+            />
+            {fieldErrors.confirmPassword && (
+              <p
+                className="field-error"
+                id="auth-confirm-password-error"
+                role="alert"
+              >
+                {fieldErrors.confirmPassword}
+              </p>
+            )}
+          </div>
+        )}
         {error && (
           <p className="form-error" role="alert">
             {error}

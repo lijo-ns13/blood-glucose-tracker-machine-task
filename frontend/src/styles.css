@@ -137,6 +137,59 @@ select {
   font-size: 0.875rem;
 }
 
+.success-message {
+  margin: 1rem 0 0;
+  color: #28664f;
+  font-size: 0.92rem;
+}
+
+.verification-shell {
+  max-width: 34rem;
+}
+
+.verification-address {
+  margin: 1.5rem 0 0;
+  overflow-wrap: anywhere;
+}
+
+.verification-help {
+  margin: 0;
+  color: #66756e;
+}
+
+.otp-inputs {
+  display: flex;
+  justify-content: center;
+  gap: 0.5rem;
+}
+
+.otp-inputs input {
+  width: 3.25rem;
+  min-width: 0;
+  min-height: 3.5rem;
+  padding: 0.5rem;
+  font-size: 1.4rem;
+  font-weight: 700;
+  text-align: center;
+}
+
+.verification-actions {
+  display: flex;
+  justify-content: center;
+  margin-top: 1rem;
+  text-align: center;
+}
+
+.verification-actions p {
+  margin: 0;
+  color: #66756e;
+}
+
+.verification-back {
+  width: 100%;
+  margin-top: 1rem;
+}
+
 .secondary-button {
   border: 1px solid #c7d7cc;
   color: #28664f;

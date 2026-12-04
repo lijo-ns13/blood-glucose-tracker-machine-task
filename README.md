@@ -6,7 +6,7 @@ Sweety is a full-stack web application for recording daily blood glucose reading
 
 ## What it does
 
-- Register and log in with email/password; keep the dashboard behind JWT authentication.
+- Verify email with a time-limited, six-digit code before signing in; keep the dashboard behind JWT authentication.
 - Record up to four readings per day: **Morning**, **Afternoon**, **Evening**, and **Night**.
 - Create and edit readings for today. A user can only read or change their own data.
 - Browse paginated reading history and filter the API by date, date range, month/year, or slot.
@@ -22,8 +22,8 @@ Sweety is a full-stack web application for recording daily blood glucose reading
 | Frontend testing | Vitest, React Testing Library, `user-event`, Jest DOM, jsdom |
 | Backend          | Node.js, Express, TypeScript, Zod                            |
 | Data             | PostgreSQL, Prisma ORM                                       |
-| Cache and jobs   | Redis (report cache and BullMQ reminder queue)                |
-| Email            | Nodemailer (scheduled reading reminders)                     |
+| Cache and jobs   | Redis (report cache and BullMQ reminder queue)               |
+| Email            | Nodemailer (account verification and scheduled reminders)    |
 | Authentication   | JWT bearer tokens, bcrypt                                    |
 | Backend quality  | Vitest, Jest, ESLint, TypeScript                             |
 
@@ -84,19 +84,20 @@ production secret management.
 
 Docker environment variables:
 
-| Variable | Purpose |
-| --- | --- |
-| `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | Initialize the PostgreSQL container |
-| `DATABASE_URL` | Backend connection string; use hostname `postgres` |
-| `REDIS_URL` | Backend Redis URL; use hostname `redis` |
-| `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD` | BullMQ Redis connection |
-| `APP_TIMEZONE` | Reminder timezone; defaults to `Asia/Kolkata` |
-| `REMINDER_MORNING_TIME`, `REMINDER_AFTER_BREAKFAST_TIME`, `REMINDER_AFTER_LUNCH_TIME`, `REMINDER_AFTER_DINNER_TIME` | Local reminder times in `HH:mm` |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` | SMTP settings; all five are required by the worker |
-| `NODE_ENV`, `PORT` | Backend runtime mode and container port |
-| `JWT_SECRET`, `JWT_EXPIRES_IN`, `BCRYPT_SALT_ROUNDS` | Authentication and password hashing |
-| `CLIENT_URL` | Allowed browser origin for CORS |
-| `POSTGRES_HOST_PORT`, `REDIS_HOST_PORT`, `API_HOST_PORT` | Optional host port mappings (defaults: `5432`, `6379`, `3000`) |
+| Variable                                                                                                            | Purpose                                                        |
+| ------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`                                                                 | Initialize the PostgreSQL container                            |
+| `DATABASE_URL`                                                                                                      | Backend connection string; use hostname `postgres`             |
+| `REDIS_URL`                                                                                                         | Backend Redis URL; use hostname `redis`                        |
+| `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD`                                                                        | BullMQ Redis connection                                        |
+| `APP_TIMEZONE`                                                                                                      | Reminder timezone; defaults to `Asia/Kolkata`                  |
+| `REMINDER_MORNING_TIME`, `REMINDER_AFTER_BREAKFAST_TIME`, `REMINDER_AFTER_LUNCH_TIME`, `REMINDER_AFTER_DINNER_TIME` | Local reminder times in `HH:mm`                                |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`                                  | SMTP settings for verification email and the reminder worker   |
+| `OTP_EXPIRY_MINUTES`, `OTP_RESEND_COOLDOWN_SECONDS`, `OTP_MAX_ATTEMPTS`, `OTP_MAX_RESENDS_PER_HOUR`                 | Verification-code expiry and abuse limits                      |
+| `NODE_ENV`, `PORT`                                                                                                  | Backend runtime mode and container port                        |
+| `JWT_SECRET`, `JWT_EXPIRES_IN`, `BCRYPT_SALT_ROUNDS`                                                                | Authentication and password hashing                            |
+| `CLIENT_URL`                                                                                                        | Allowed browser origin for CORS                                |
+| `POSTGRES_HOST_PORT`, `REDIS_HOST_PORT`, `API_HOST_PORT`                                                            | Optional host port mappings (defaults: `5432`, `6379`, `3000`) |
 
 Build the API image and start the database/cache first:
 
@@ -120,8 +121,10 @@ API image intentionally contains only production dependencies, so migrations are
 the API startup or through `docker compose exec backend`. The migration command uses
 `prisma migrate deploy`, never `prisma migrate dev`.
 
-Set the SMTP variables in `.env.docker` before starting the reminder worker. If Redis password
-authentication is enabled, keep `REDIS_URL` aligned with `REDIS_PASSWORD` for the report cache.
+Set the SMTP credentials in `.env.docker` before registering users or starting the reminder
+worker. The API can start without SMTP configured, but registration email delivery requires it.
+If Redis password authentication is enabled, keep `REDIS_URL` aligned with `REDIS_PASSWORD` for
+the report cache.
 Useful operations:
 
 ```powershell
@@ -174,19 +177,23 @@ Copy-Item .env.example .env
 
 Edit `backend\.env` and set `DATABASE_URL` to your PostgreSQL connection string. Replace the example `JWT_SECRET` with a private random secret of at least 32 characters. The example defaults are:
 
-| Variable             | Purpose                      | Default                  |
-| -------------------- | ---------------------------- | ------------------------ |
-| `PORT`               | API port                     | `3000`                   |
-| `DATABASE_URL`       | PostgreSQL connection        | Local `sweety` database  |
-| `REDIS_URL`          | Optional report cache        | `redis://localhost:6379` |
-| `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD` | BullMQ Redis connection | `localhost:6379` |
-| `APP_TIMEZONE`       | Reminder timezone            | `Asia/Kolkata` |
-| `REMINDER_MORNING_TIME`, `REMINDER_AFTER_BREAKFAST_TIME`, `REMINDER_AFTER_LUNCH_TIME`, `REMINDER_AFTER_DINNER_TIME` | Local reminder times | `10:00`, `11:00`, `15:00`, `21:00` |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` | SMTP settings (configure all for worker) | — |
-| `JWT_SECRET`         | Token signing secret         | Replace before use       |
-| `JWT_EXPIRES_IN`     | Access-token lifetime        | `1h`                     |
-| `BCRYPT_SALT_ROUNDS` | Password hashing work factor | `12`                     |
-| `CLIENT_URL`         | Allowed frontend origin      | `http://localhost:5173`  |
+| Variable                                                                                                            | Purpose                                           | Default                                     |
+| ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- | ------------------------------------------- |
+| `PORT`                                                                                                              | API port                                          | `3000`                                      |
+| `DATABASE_URL`                                                                                                      | PostgreSQL connection                             | Local `sweety` database                     |
+| `REDIS_URL`                                                                                                         | Optional report cache                             | `redis://localhost:6379`                    |
+| `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD`                                                                        | BullMQ Redis connection                           | `localhost:6379`                            |
+| `APP_TIMEZONE`                                                                                                      | Reminder timezone                                 | `Asia/Kolkata`                              |
+| `REMINDER_MORNING_TIME`, `REMINDER_AFTER_BREAKFAST_TIME`, `REMINDER_AFTER_LUNCH_TIME`, `REMINDER_AFTER_DINNER_TIME` | Local reminder times                              | `10:00`, `11:00`, `15:00`, `21:00`          |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`                                  | SMTP settings for verification and reminder email | Gmail host, port `587`, `SMTP_SECURE=false` |
+| `OTP_EXPIRY_MINUTES`                                                                                                | Verification-code lifetime                        | `5`                                         |
+| `OTP_RESEND_COOLDOWN_SECONDS`                                                                                       | Minimum time between code resends                 | `60`                                        |
+| `OTP_MAX_ATTEMPTS`                                                                                                  | Incorrect verification codes allowed per OTP      | `5`                                         |
+| `OTP_MAX_RESENDS_PER_HOUR`                                                                                          | Resends allowed per account in an hour            | `5`                                         |
+| `JWT_SECRET`                                                                                                        | Token signing secret                              | Replace before use                          |
+| `JWT_EXPIRES_IN`                                                                                                    | Access-token lifetime                             | `1h`                                        |
+| `BCRYPT_SALT_ROUNDS`                                                                                                | Password hashing work factor                      | `12`                                        |
+| `CLIENT_URL`                                                                                                        | Allowed frontend origin                           | `http://localhost:5173`                     |
 
 Generate Prisma Client, apply the migrations, then start the API:
 
@@ -221,7 +228,9 @@ npm run dev
 
 The frontend opens at `http://localhost:5173` and calls `http://localhost:3000/api/v1` by default. To use another API address, set `VITE_API_BASE_URL` in `frontend\.env`. The backend's `CLIENT_URL` must match the browser origin.
 
-Create an account in the UI to begin. The JWT is sent as a bearer token on protected API requests.
+Create an account in the UI and verify the emailed code before signing in. The JWT is sent as a
+bearer token on protected API requests. Existing accounts are kept verified by the migration;
+new registrations must complete email verification.
 
 ## API
 
@@ -235,13 +244,20 @@ Authorization: Bearer <accessToken>
 
 ### Authentication
 
-| Method | Endpoint         | Purpose                                                |
-| ------ | ---------------- | ------------------------------------------------------ |
-| `POST` | `/auth/register` | Create an account with `name`, `email`, and `password` |
-| `POST` | `/auth/login`    | Authenticate with `email` and `password`               |
-| `GET`  | `/auth/me`       | Return the authenticated user's safe profile           |
+| Method | Endpoint                    | Purpose                                                   |
+| ------ | --------------------------- | --------------------------------------------------------- |
+| `POST` | `/auth/register`            | Create an unverified account and send a verification code |
+| `POST` | `/auth/verify-email`        | Verify an account with `email` and six-digit `otp`        |
+| `POST` | `/auth/resend-verification` | Request another code with `email`                         |
+| `POST` | `/auth/login`               | Authenticate with `email` and `password`                  |
+| `GET`  | `/auth/me`                  | Return the authenticated user's safe profile              |
 
-Registration and login return a `user` object and `accessToken` in the standard response envelope.
+Registration returns a safe `user` and code-expiry/cooldown information, but does not issue a
+token. Submit the code to `/auth/verify-email`, then sign in to receive an access token.
+Verification codes are stored as keyed hashes, expire after `OTP_EXPIRY_MINUTES`, and are
+protected by database-atomic attempt/resend limits plus IP rate limiting. Resend responses do not
+reveal whether an account exists. SMTP failures trigger cleanup of the unverified registration;
+the resend flow remains available if cleanup cannot complete.
 
 ### Readings
 
@@ -363,10 +379,11 @@ Errors use a consistent JSON envelope. Validation errors include field-level det
 
 ## Latest verification
 
-- Backend: 9 Vitest tests and 56 Jest tests passed.
-- Frontend: 40 Vitest/React Testing Library tests passed (including analytics).
+- Backend: 10 Vitest tests and 66 Jest tests passed, including email verification and reminder coverage.
+- Frontend: 47 Vitest/React Testing Library tests passed.
 - Reading-form coverage: **95.69% statements**, **92.63% branches**, **100% functions**, and **95.55% lines**.
 - Backend and frontend typechecks, linters, production builds, and Prisma schema validation passed.
+- Live Redis and SMTP checks were unavailable: Docker was not running, Redis was unreachable, and SMTP credentials were not configured.
 
 ## Tests and quality checks
 
